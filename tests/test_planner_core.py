@@ -146,8 +146,14 @@ def test_dependency_still_valid_is_not_pulled_in() -> None:
 
 
 def test_unverified_rules_are_marked_simulated() -> None:
-    plan = build_plan([doc(DocType.HEALTH_INSURANCE, "2026-12-20")], RULES, TODAY)
+    unverified = [Rule(doc_type=DocType.HEALTH_INSURANCE, renew_window_days=30)]
+    plan = build_plan([doc(DocType.HEALTH_INSURANCE, "2026-12-20")], unverified, TODAY)
     assert plan.steps[0].simulated
+
+
+def test_verified_seed_rules_are_not_simulated() -> None:
+    plan = build_plan([doc(DocType.HEALTH_INSURANCE, "2026-12-20")], RULES, TODAY)
+    assert not plan.steps[0].simulated
 
 
 def test_rule_cycle_is_an_error() -> None:
