@@ -21,7 +21,25 @@ class Settings(BaseSettings):
     jwt_audience: str = "authenticated"
 
     supabase_service_role_key: str = ""
-    model_gateway_url: str = "http://127.0.0.1:11434"  # Ollama in development
+
+    # Model gateway (D-031). Primary provider: your Ollama server in development, OpenRouter
+    # for staging and judges (ADR 0003). Any OpenAI-compatible endpoint works.
+    model_provider: Literal["ollama", "openrouter", "openai_compatible"] = "ollama"
+    model_gateway_url: str = "http://127.0.0.1:11434"
+    model_api_key: str = ""
+    reader_model: str = "qwen2.5vl:7b"  # vision model that reads documents
+    planner_model: str = "qwen3:8b"  # text model that words the plan
+    # Optional second provider, used when the first fails twice (Daftar.md risk #1).
+    fallback_provider: Literal["ollama", "openrouter", "openai_compatible", ""] = ""
+    fallback_gateway_url: str = ""
+    fallback_api_key: str = ""
+    fallback_reader_model: str = ""
+    fallback_planner_model: str = ""
+    model_timeout_seconds: float = 90.0
+    # USD per million tokens, for agent_runs.cost_aed. 0 for your own Ollama server.
+    model_price_in_usd: float = 0.0
+    model_price_out_usd: float = 0.0
+
     confidence_threshold: float = 0.80  # below this, the Reader asks the user
     watch_window_days: int = 60  # Watcher wakes the Planner inside this window
     max_upload_bytes: int = 10 * 1024 * 1024  # matches the storage bucket limit
