@@ -1,0 +1,24 @@
+# Minimal Supabase CLI config. Run `supabase init --force` locally if you want the full
+# commented template; unspecified keys use CLI defaults.
+project_id = "daftar"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+
+[db]
+port = 54322
+major_version = 15
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
