@@ -76,14 +76,21 @@ def score(case: dict, got: dict) -> dict[str, float | None]:
         )
 
     def same(key: str) -> bool:
-        want_v, got_v = exp[key], got.get(key, [] if isinstance(exp[key], list) else False)
+        want_v, got_v = (
+            exp[key],
+            got.get(key, [] if isinstance(exp[key], list) else False),
+        )
         return sorted(got_v) == sorted(want_v) if isinstance(want_v, list) else got_v == want_v
 
     behaviour = float(
         all(same(k) for k in BEHAVIOUR_KEYS)
         and bool(got.get("declined")) == (exp["decline"] is not None)
     )
-    return {"field_accuracy": fields, "plan_order_accuracy": order, "behaviour_accuracy": behaviour}
+    return {
+        "field_accuracy": fields,
+        "plan_order_accuracy": order,
+        "behaviour_accuracy": behaviour,
+    }
 
 
 def main() -> int:

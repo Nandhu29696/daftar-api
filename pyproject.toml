@@ -30,12 +30,7 @@ dev = [
 package = false
 
 [tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
-ignore = ["S101"]  # asserts are fine in tests
+extend = "../../ruff.toml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

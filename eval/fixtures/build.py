@@ -37,7 +37,10 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
-BOLD_CANDIDATES = [os.environ.get("DAFTAR_FONT_BOLD", ""), "C:/Windows/Fonts/arialbd.ttf"]
+BOLD_CANDIDATES = [
+    os.environ.get("DAFTAR_FONT_BOLD", ""),
+    "C:/Windows/Fonts/arialbd.ttf",
+]
 
 INK = (28, 33, 40)
 MUTED = (105, 112, 122)

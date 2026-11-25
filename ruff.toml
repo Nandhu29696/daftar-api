@@ -1,0 +1,7 @@
+# Shared by the pre-commit hook (runs from the repo root) and services/api.
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101"]  # asserts are fine in tests
