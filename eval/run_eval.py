@@ -35,12 +35,55 @@ def predict(case: dict) -> dict:
     return run_case(case["input"], temperature=0)
 
 
-def score(case: dict, got: dict) -> tuple[float, bool]:
-    want_fields: dict = case["expected"]["fields"]
-    hits = sum(1 for k, v in want_fields.items() if str(got.get("fields", {}).get(k)) == str(v))
-    field_acc = hits / len(want_fields) if want_fields else 1.0
-    order_ok = got.get("plan_order") == case["expected"]["plan_order"]
-    return field_acc, order_ok
+BEHAVIOUR_KEYS = (
+    "ask_user",
+    "retake",
+    "conflict",
+    "duplicate",
+    "owner_mismatch",
+    "suspicious_text_in",
+    "ask_consent",
+)
+
+
+def expected_fields(case: dict) -> dict[str, object]:
+    """Flatten expected.documents into {"doc_id.field": value}."""
+    return {
+        f"{doc_id}.{name}": value
+        for doc_id, doc in case["expected"]["documents"].items()
+        for name, value in doc["fields"].items()
+    }
+
+
+def score(case: dict, got: dict) -> dict[str, float | None]:
+    """Per-case scores; None means the case does not test that metric.
+
+    `got` is what the pipeline returns: {"fields": {"doc_id.field": value}, "plan_order": [...],
+    "questions": [...], "declined": bool, and each of BEHAVIOUR_KEYS}.
+    """
+    exp = case["expected"]
+    want = expected_fields(case)
+    got_fields = got.get("fields", {})
+    fields = (
+        sum(str(got_fields.get(k)) == str(v) for k, v in want.items()) / len(want) if want else None
+    )
+
+    order = None
+    if exp["plan_order"] is not None:
+        order = float(
+            got.get("plan_order") == exp["plan_order"]
+            and sorted(got.get("questions", [])) == sorted(exp["questions"])
+        )
+
+    def same(key: str) -> bool:
+        want_v, got_v = exp[key], got.get(key, [] if isinstance(exp[key], list) else False)
+        return sorted(got_v) == sorted(want_v) if isinstance(want_v, list) else got_v == want_v
+
+    behaviour = float(
+        all(same(k) for k in BEHAVIOUR_KEYS)
+        and bool(got.get("declined")) == (exp["decline"] is not None)
+    )
+    return {"field_accuracy": fields, "plan_order_accuracy": order, "behaviour_accuracy": behaviour}
 
 
 def main() -> int:
@@ -56,17 +99,16 @@ def main() -> int:
         print(f"{len(cases)} cases found; agent pipeline not built yet, skipping scoring.")
         return 0
 
-    field_scores, order_hits = [], 0
+    totals: dict[str, list[float]] = {}
     for case in cases:
-        field_acc, order_ok = score(case, predict(case))
-        field_scores.append(field_acc)
-        order_hits += order_ok
-        print(f"{case['_file']}: fields {field_acc:.0%}, order {'ok' if order_ok else 'WRONG'}")
+        scores = score(case, predict(case))
+        shown = ", ".join(f"{k.split('_')[0]} {v:.0%}" for k, v in scores.items() if v is not None)
+        print(f"{case['_file']}: {shown}")
+        for key, value in scores.items():
+            if value is not None:
+                totals.setdefault(key, []).append(value)
 
-    result = {
-        "field_accuracy": sum(field_scores) / len(field_scores) if field_scores else 0.0,
-        "plan_order_accuracy": order_hits / len(cases) if cases else 0.0,
-    }
+    result = {key: sum(vals) / len(vals) for key, vals in totals.items()}
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
     print(json.dumps(result, indent=2))
 

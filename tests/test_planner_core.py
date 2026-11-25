@@ -4,24 +4,9 @@ import pytest
 
 from app.agents.planner_core import RuleCycleError, build_plan
 from app.agents.schemas import DocType, DocumentFacts, FieldReading, ReaderOutput, Rule
+from tests.seed_rules import SEED_RULES
 
-# Mirrors supabase/seed.sql (values unverified; see D-024).
-RULES = [
-    Rule(doc_type=DocType.PASSPORT, renew_window_days=180, min_validity_days=180),
-    Rule(doc_type=DocType.HEALTH_INSURANCE, renew_window_days=30),
-    Rule(
-        doc_type=DocType.RESIDENCE_VISA,
-        depends_on=[DocType.PASSPORT, DocType.HEALTH_INSURANCE],
-        renew_window_days=30,
-    ),
-    Rule(doc_type=DocType.EMIRATES_ID, depends_on=[DocType.RESIDENCE_VISA], renew_window_days=30),
-    Rule(
-        doc_type=DocType.TENANCY_CONTRACT,
-        depends_on=[DocType.EMIRATES_ID],
-        renew_window_days=90,
-        emirate="DXB",
-    ),
-]
+RULES = SEED_RULES
 TODAY = date(2026, 12, 1)
 ME = "person-self"
 
@@ -68,18 +53,28 @@ def test_dependency_order_beats_earlier_expiry() -> None:
 
 
 def test_short_passport_is_pulled_in_first() -> None:
-    """Passport outside the watch window, but not valid 180 days past the visa renewal."""
+    """Passport's own renewal window is not open yet, but the visa needs it valid longer."""
+    rules = [
+        *[r for r in RULES if r.doc_type != DocType.PASSPORT],
+        Rule(doc_type=DocType.PASSPORT, renew_window_days=60, min_validity_days=180),
+    ]
     plan = build_plan(
         [
             doc(DocType.RESIDENCE_VISA, "2027-01-15"),
             doc(DocType.HEALTH_INSURANCE, "2027-06-30"),
-            doc(DocType.PASSPORT, "2027-04-01"),
+            doc(DocType.PASSPORT, "2027-05-01"),
         ],
-        RULES,
+        rules,
         TODAY,
     )
     assert plan.order == ["passport", "residence_visa"]
     assert "valid until" in plan.steps[0].reason
+
+
+def test_passport_window_opens_within_watch_window() -> None:
+    """Seed rule: passports enter the plan 180 days before expiry (golden case 022)."""
+    plan = build_plan([doc(DocType.PASSPORT, "2027-05-20")], RULES, TODAY)
+    assert plan.order == ["passport"]
 
 
 def test_insurance_expiring_before_visa_renewal_goes_first() -> None:

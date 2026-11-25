@@ -20,6 +20,10 @@ dev = [
   "pytest>=8.3",
   "ruff>=0.8",
   "pyyaml>=6.0",
+  # eval/fixtures/build.py
+  "pillow>=11.0",
+  "arabic-reshaper>=3.0",
+  "python-bidi>=0.6",
 ]
 
 [tool.uv]

@@ -4,7 +4,9 @@ The order of a plan is computed here from the rules table, never by the model, s
 on every run and can be tested exactly. The model only explains the plan in plain words.
 
 A document goes into the plan when either
-  * it expires within the watch window (default 60 days), or
+  * its renewal window (expiry minus the rule's renew_window_days) opens within the watch
+    window (default 60 days). A passport with a 180-day window joins the plan about 8 months
+    before it expires, an Emirates ID about 3 months before; or
   * a renewal already in the plan depends on it and it will not stay valid long enough
     (its rule's min_validity_days past the dependent's due date).
 A dependency that is missing altogether becomes a question for the user, not a guess.
@@ -64,10 +66,18 @@ def build_plan(
             latest[key] = doc
 
     horizon = today + timedelta(days=watch_window_days)
+
+    def window_opens(key: tuple[str, DocType]) -> date:
+        rule = table.get(key[1], fallback)
+        return latest[key].expiry_date - timedelta(days=rule.renew_window_days)
+
     in_plan: dict[tuple[str, DocType], str] = {
-        key: f"Expires on {doc.expiry_date:%d %b %Y}."
+        key: (
+            f"Expires on {doc.expiry_date:%d %b %Y}; "
+            f"renewal can start from {window_opens(key):%d %b %Y}."
+        )
         for key, doc in latest.items()
-        if doc.expiry_date <= horizon
+        if window_opens(key) <= horizon
     }
     questions: dict[tuple[str, DocType], PlanQuestion] = {}
 
@@ -108,10 +118,6 @@ def build_plan(
                     changed = True
 
     # Topological order over dependencies inside the plan; ties broken by earliest start date.
-    def start_by(key: tuple[str, DocType]) -> date:
-        rule = table.get(key[1], fallback)
-        return latest[key].expiry_date - timedelta(days=rule.renew_window_days)
-
     blockers: dict[tuple[str, DocType], set[tuple[str, DocType]]] = {
         key: {
             (key[0], dep)
@@ -127,7 +133,7 @@ def build_plan(
 
     remaining = {key: len(deps) for key, deps in blockers.items()}
     ready = [
-        (start_by(k), latest[k].expiry_date, k[1].value, k[0], k)
+        (window_opens(k), latest[k].expiry_date, k[1].value, k[0], k)
         for k, n in remaining.items()
         if n == 0
     ]
@@ -155,7 +161,7 @@ def build_plan(
             remaining[nxt] -= 1
             if remaining[nxt] == 0:
                 heapq.heappush(
-                    ready, (start_by(nxt), latest[nxt].expiry_date, nxt[1].value, nxt[0], nxt)
+                    ready, (window_opens(nxt), latest[nxt].expiry_date, nxt[1].value, nxt[0], nxt)
                 )
 
     if len(steps) != len(in_plan):
