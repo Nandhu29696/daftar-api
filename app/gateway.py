@@ -75,17 +75,20 @@ def _openai_base(provider: str, url: str) -> str:
         return url + "/v1"  # Ollama serves the OpenAI-compatible API under /v1
     if provider == "openrouter" and not url:
         return "https://openrouter.ai/api/v1"
+    if provider == "groq" and (not url or "11434" in url):
+        return "https://api.groq.com/openai/v1"
     return url
 
 
 def providers_from(cfg: Settings) -> list[Provider]:
+    groq = cfg.model_provider == "groq"
     found = [
         Provider(
             name=cfg.model_provider,
             base_url=_openai_base(cfg.model_provider, cfg.model_gateway_url),
-            api_key=cfg.model_api_key,
+            api_key=cfg.model_api_key or (cfg.groq_api_key if groq else ""),
             reader_model=cfg.reader_model,
-            planner_model=cfg.planner_model,
+            planner_model=(cfg.groq_model or cfg.planner_model) if groq else cfg.planner_model,
             price_in_usd=cfg.model_price_in_usd,
             price_out_usd=cfg.model_price_out_usd,
         )
@@ -95,7 +98,8 @@ def providers_from(cfg: Settings) -> list[Provider]:
             Provider(
                 name=f"{cfg.fallback_provider} (fallback)",
                 base_url=_openai_base(cfg.fallback_provider, cfg.fallback_gateway_url),
-                api_key=cfg.fallback_api_key,
+                api_key=cfg.fallback_api_key
+                or (cfg.groq_api_key if cfg.fallback_provider == "groq" else ""),
                 reader_model=cfg.fallback_reader_model or cfg.reader_model,
                 planner_model=cfg.fallback_planner_model or cfg.planner_model,
             )
@@ -212,6 +216,9 @@ class ModelGateway:
         }
         if json_output:
             body["response_format"] = {"type": "json_object"}
+        if body["model"].startswith("openai/gpt-oss"):
+            # Reasoning model: keep thinking short so the tokens go to the answer.
+            body["reasoning_effort"] = "low"
         headers = {"Content-Type": "application/json"}
         if provider.api_key:
             headers["Authorization"] = f"Bearer {provider.api_key}"

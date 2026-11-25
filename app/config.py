@@ -24,13 +24,17 @@ class Settings(BaseSettings):
 
     # Model gateway (D-031). Primary provider: your Ollama server in development, OpenRouter
     # for staging and judges (ADR 0003). Any OpenAI-compatible endpoint works.
-    model_provider: Literal["ollama", "openrouter", "openai_compatible"] = "ollama"
+    model_provider: Literal["groq", "ollama", "openrouter", "openai_compatible"] = "ollama"
     model_gateway_url: str = "http://127.0.0.1:11434"
     model_api_key: str = ""
+    # Groq (https://console.groq.com): GROQ_API_KEY is used when MODEL_API_KEY is empty, and
+    # GROQ_MODEL, when set, is the planner model.
+    groq_api_key: str = ""
+    groq_model: str = ""
     reader_model: str = "qwen2.5vl:7b"  # vision model that reads documents
     planner_model: str = "qwen3:8b"  # text model that words the plan
     # Optional second provider, used when the first fails twice (Daftar.md risk #1).
-    fallback_provider: Literal["ollama", "openrouter", "openai_compatible", ""] = ""
+    fallback_provider: Literal["groq", "ollama", "openrouter", "openai_compatible", ""] = ""
     fallback_gateway_url: str = ""
     fallback_api_key: str = ""
     fallback_reader_model: str = ""

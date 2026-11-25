@@ -46,7 +46,7 @@ def main() -> int:
                 result = gateway.chat(
                     task,
                     [{"role": "user", "content": "Reply with the single word: ready"}],
-                    max_tokens=20,
+                    max_tokens=300,
                 )
                 print(
                     f"   {task:8} answered in {result.latency_ms} ms: {result.text.strip()[:40]!r}"

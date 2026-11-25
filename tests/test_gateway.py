@@ -142,3 +142,29 @@ def test_settings_build_ollama_and_openrouter_urls() -> None:
     assert primary.base_url == "http://192.168.1.20:11434/v1"
     assert fallback.base_url == "https://openrouter.ai/api/v1"
     assert fallback.reader_model == cfg.reader_model  # falls back to the same model names
+
+
+def test_groq_uses_its_url_key_and_planner_model() -> None:
+    cfg = Settings(
+        model_provider="groq",
+        model_gateway_url="",
+        groq_api_key="gsk_test",
+        groq_model="openai/gpt-oss-120b",
+        reader_model="qwen/qwen3.8-27b",
+    )
+    (groq,) = providers_from(cfg)
+    assert groq.base_url == "https://api.groq.com/openai/v1"
+    assert groq.api_key == "gsk_test"
+    assert groq.planner_model == "openai/gpt-oss-120b"
+    assert groq.reader_model == "qwen/qwen3.8-27b"
+
+
+def test_gpt_oss_gets_low_reasoning_effort() -> None:
+    gpt = Provider(
+        "groq", "https://api.groq.com/openai/v1", "k", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"
+    )
+    gw, seen = gateway(lambda req, n: ok("ready"), providers=(gpt,))
+    gw.chat("planner", [])
+    gw.chat("reader", [])
+    assert json.loads(seen[0].content)["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in json.loads(seen[1].content)
