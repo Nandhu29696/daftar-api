@@ -1,14 +1,20 @@
+import os
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Which settings file to read: DAFTAR_ENV=local (default) -> .env, DAFTAR_ENV=uat -> .env.uat.
+# Real environment variables always win over the file (that is how the VPS passes secrets).
+DAFTAR_ENV = os.environ.get("DAFTAR_ENV", "local")
+ENV_FILE = ".env" if DAFTAR_ENV == "local" else f".env.{DAFTAR_ENV}"
+
 
 class Settings(BaseSettings):
-    """Read from environment variables (or services/api/.env in development)."""
+    """Read from environment variables, then services/api/.env (or .env.<DAFTAR_ENV>)."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
-    env: Literal["development", "test", "staging", "judge"] = "development"
+    env: Literal["development", "test", "uat", "staging", "judge"] = "development"
 
     # Postgres. The API connects as a privileged role and switches to `authenticated` with the
     # caller's JWT claims for every user request, so row-level security decides access.

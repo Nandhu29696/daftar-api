@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Deploy the API to the VPS.  Run from the repo root in Git Bash:
+#
+#   bash deploy/deploy.sh <ssh-user>@<server-ip> <api-domain> [uat|prod]
+#
+# Copies the API code and the compose files, uploads services/api/.env.<env> as the server's
+# settings file (inside a folder only the deploy user can open), then builds and restarts the containers.
+set -euo pipefail
+
+TARGET=${1:?usage: deploy.sh user@host api-domain [uat|prod]}
+DOMAIN=${2:?usage: deploy.sh user@host api-domain [uat|prod]}
+ENV_NAME=${3:-uat}
+SETTINGS="services/api/.env.${ENV_NAME}"
+REMOTE_DIR="/opt/daftar"
+
+[ -f "$SETTINGS" ] || { echo "Missing $SETTINGS"; exit 1; }
+
+echo "==> Packing API code"
+tar -czf /tmp/daftar-api.tgz \
+  --exclude='.env' --exclude='.env.*' --exclude='.venv' --exclude='__pycache__' \
+  --exclude='*.egg-info' --exclude='.pytest_cache' --exclude='.ruff_cache' \
+  -C services/api .
+
+echo "==> Uploading to $TARGET:$REMOTE_DIR"
+ssh "$TARGET" "sudo mkdir -p $REMOTE_DIR/api $REMOTE_DIR/secrets && sudo chown -R \$(id -un) $REMOTE_DIR && chmod 700 $REMOTE_DIR/secrets"
+scp -q /tmp/daftar-api.tgz deploy/docker-compose.yml deploy/Caddyfile "$TARGET:$REMOTE_DIR/"
+scp -q "$SETTINGS" "$TARGET:$REMOTE_DIR/secrets/api.env"
+rm -f /tmp/daftar-api.tgz
+
+echo "==> Building and starting"
+ssh "$TARGET" "set -e; cd $REMOTE_DIR && chmod 644 secrets/api.env && rm -rf api/* && tar -xzf daftar-api.tgz -C api && rm daftar-api.tgz && \
+  printf 'API_DOMAIN=%s\nDAFTAR_ENV=%s\n' '$DOMAIN' '$ENV_NAME' > .env && \
+  sudo docker compose up -d --build && sudo docker compose ps"
+
+echo "==> Checking https://$DOMAIN/health"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS "https://$DOMAIN/health"; then echo; echo "Deployed."; exit 0; fi
+  sleep 6
+done
+echo "Health check did not pass yet. On the server: cd $REMOTE_DIR && sudo docker compose logs --tail 50"
+exit 1

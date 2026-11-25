@@ -1,0 +1,36 @@
+# Daftar API on a VPS: the API container behind Caddy, which gets HTTPS certificates itself.
+# Started by deploy/deploy.sh; see deploy/README.md.
+services:
+  api:
+    build: ./api
+    restart: unless-stopped
+    environment:
+      DAFTAR_ENV: ${DAFTAR_ENV:-uat}
+    volumes:
+      # The settings file (keys, database URL) stays on the server, outside the image.
+      - ./secrets/api.env:/srv/.env.${DAFTAR_ENV:-uat}:ro  # secrets/ is chmod 700 on the host
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
