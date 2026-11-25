@@ -66,6 +66,15 @@ class DocumentCreate(BaseModel):
     source: Literal["photo", "pdf", "email", "sample"] = "photo"
 
 
+class ReadResult(BaseModel):
+    """What server reading found. Unsure dates are listed in `document.needs_confirming`."""
+
+    document: Document
+    suspicious_text: bool = Field(
+        description="The document had text aimed at an AI. It was ignored, never followed."
+    )
+
+
 class DocumentConfirm(BaseModel):
     issue_date: date | None = None
     expiry_date: date

@@ -28,6 +28,7 @@ Task = Literal["reader", "planner"]
 
 AED_PER_USD = 3.6725  # pegged
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+MAX_WAIT_SECONDS = 20.0  # longest wait before the one retry (a 429's retry-after)
 
 
 class GatewayError(RuntimeError):
@@ -168,7 +169,8 @@ class ModelGateway:
                     if not failure.retryable:
                         break  # retrying cannot fix it: go to the next provider
                     if attempt == 1:
-                        time.sleep(self._backoff)
+                        # Rate limits say how long to wait; never wait long on a user's request.
+                        time.sleep(min(max(self._backoff, failure.retry_after), MAX_WAIT_SECONDS))
                     continue
                 result.latency_ms = int((time.monotonic() - started) * 1000)
                 attempts.append(
@@ -233,7 +235,9 @@ class ModelGateway:
 
         if response.status_code != 200:
             raise _Failure(
-                f"http {response.status_code}", retryable=response.status_code in RETRYABLE_STATUS
+                f"http {response.status_code}",
+                retryable=response.status_code in RETRYABLE_STATUS,
+                retry_after=_seconds(response.headers.get("retry-after")),
             )
         try:
             data = response.json()
@@ -256,8 +260,27 @@ class ModelGateway:
         )
 
 
+def _seconds(header: str | None) -> float:
+    try:
+        return max(float(header or 0), 0.0)
+    except ValueError:
+        return 0.0  # an HTTP date instead of seconds: use the normal backoff
+
+
 class _Failure(Exception):
-    def __init__(self, reason: str, retryable: bool):
+    def __init__(self, reason: str, retryable: bool, retry_after: float = 0.0):
         super().__init__(reason)
         self.reason = reason
         self.retryable = retryable
+        self.retry_after = retry_after
+
+
+_shared: ModelGateway | None = None
+
+
+def get_gateway() -> ModelGateway:
+    """FastAPI dependency: one gateway (and HTTP connection pool) per process."""
+    global _shared
+    if _shared is None:
+        _shared = ModelGateway()
+    return _shared

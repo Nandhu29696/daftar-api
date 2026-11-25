@@ -16,6 +16,8 @@ dependencies = [
   # Added as their tracker items start:
   # "langgraph", "langgraph-checkpoint-postgres"   (D-033)
   # "langfuse"                                     (D-037)
+  "pillow>=13.0.0",
+  "pypdfium2>=5.15.2",
 ]
 
 [dependency-groups]

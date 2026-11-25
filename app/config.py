@@ -22,6 +22,10 @@ class Settings(BaseSettings):
 
     supabase_service_role_key: str = ""
 
+    # Web origins allowed to call the API from a browser, comma-separated
+    # (e.g. "https://daftar.pages.dev"). In development any localhost port is allowed too.
+    cors_origins: str = ""
+
     # Model gateway (D-031). Primary provider: your Ollama server in development, OpenRouter
     # for staging and judges (ADR 0003). Any OpenAI-compatible endpoint works.
     model_provider: Literal["groq", "ollama", "openrouter", "openai_compatible"] = "ollama"

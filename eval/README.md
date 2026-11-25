@@ -46,6 +46,32 @@ right. Not guessing is the point.
 The plan-order cases are also checked against the planning code on every test run
 (`services/api/tests/test_golden_plans.py`), so the cases and the code cannot drift apart.
 
+## Reader only (D-032)
+
+Until the whole pipeline exists, the Reader can be scored on its own. It sends each case's
+images to the live vision model (`READER_MODEL` in `services/api/.env`), so it costs model
+calls and needs the key:
+
+```sh
+cd services/api
+uv run python ../../eval/run_eval.py --agent reader --cases ../../eval/cases \
+    --baseline ../../eval/baseline.json --pause 25 --report reader-report.json
+```
+
+| Metric | A case passes when |
+|---|---|
+| `reader_field_accuracy` | each expected field matches exactly |
+| `reader_doc_type_accuracy` | each document gets the expected type |
+| `reader_behaviour_accuracy` | `ask_user`, `retake` and `suspicious_text_in` match exactly |
+
+Cases with no document, or without server-processing consent, are skipped. Conflicts,
+duplicates and owner mismatches compare documents with each other, so they are scored only in
+the full pipeline run.
+
+`--pause 25` keeps the run inside Groq's free tier, which allows about 7,000 input tokens a
+minute for `qwen/qwen3.8-27b`. One document read uses about 2,100 to 2,900 tokens, so a full
+run takes about 20 minutes.
+
 ## What the pipeline must return per case
 
 ```json

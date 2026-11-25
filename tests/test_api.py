@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import io
+import json
 import time
 
+import httpx
 import psycopg
 import pytest
+from PIL import Image
 
 from app.db import as_service
+from app.gateway import ModelGateway, Provider, get_gateway
 from tests.conftest import TEST_JWT_SECRET, make_token
 
 EID = {
@@ -97,23 +102,144 @@ def test_family_member_needs_consent(new_user) -> None:
     assert [p["relation"] for p in user.get("/people").json()] == ["self", "child"]
 
 
-def test_server_reading_needs_consent(new_user) -> None:
+# --- Server reading (D-032), with a fake vision model ------------------------------------------
+
+
+def _eid_answer(expiry: str | None, confidence: float, **extra) -> dict:
+    return {
+        "doc_type": "emirates_id",
+        "doc_type_confidence": 0.98,
+        "language": ["ar", "en"],
+        "fields": {
+            "id_number": {"value": "784-1991-0000101-1", "confidence": 0.97},
+            "issue_date": {"value": "21/01/2024", "confidence": 0.95},
+            "expiry_date": {
+                "value": expiry,
+                "confidence": confidence,
+                "unreadable_reason": None if expiry else "glare, bottom right",
+            },
+        },
+        **extra,
+    }
+
+
+@pytest.fixture
+def reader(client):
+    """reader(answer) sets what the fake model says; reader(None, 503) makes it fail.
+
+    Returns the list of requests the model received.
+    """
+    from app.main import app
+
+    calls: list[httpx.Request] = []
+
+    def use(answer: dict | None, status: int = 200) -> list[httpx.Request]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            if status != 200:
+                return httpx.Response(status)
+            message = {"content": json.dumps(answer)}
+            return httpx.Response(
+                200,
+                json={
+                    "model": "vision-test",
+                    "choices": [{"message": message}],
+                    "usage": {"prompt_tokens": 900, "completion_tokens": 120},
+                },
+            )
+
+        provider = Provider("test", "http://model.test/v1", "", "vision-test", "text-test")
+        gw = ModelGateway([provider], transport=httpx.MockTransport(handler), backoff_seconds=0)
+        app.dependency_overrides[get_gateway] = lambda: gw
+        return calls
+
+    yield use
+    app.dependency_overrides.pop(get_gateway, None)
+
+
+def _photo() -> dict:
+    buf = io.BytesIO()
+    Image.new("RGB", (60, 40), "white").save(buf, format="JPEG")
+    return {"file": ("eid.jpg", buf.getvalue(), "image/jpeg")}
+
+
+def _consenting(new_user):
+    user = new_user()
+    user.patch("/me", json={"consent_server_processing": True})
+    return user
+
+
+def test_server_reading_needs_consent(new_user, reader) -> None:
+    calls = reader(_eid_answer("20/01/2027", 0.95))
     user = new_user()
     person = self_person(user)
-    upload = {"file": ("eid.jpg", b"\xff\xd8\xff fake jpeg", "image/jpeg")}
-    refused = user.post("/documents/read", files=upload, data={"person_id": person})
+    refused = user.post("/documents/read", files=_photo(), data={"person_id": person})
     assert refused.status_code == 403
     assert refused.json()["detail"]["code"] == "consent_required"
 
     user.patch("/me", json={"consent_server_processing": True})
     wrong_type = {"file": ("notes.txt", b"hello", "text/plain")}
-    assert (
-        user.post("/documents/read", files=wrong_type, data={"person_id": person}).status_code
-        == 415
-    )
-    accepted = user.post("/documents/read", files=upload, data={"person_id": person})
-    assert accepted.status_code == 501  # Reader agent arrives in D-032
-    assert accepted.json()["detail"]["code"] == "reader_not_ready"
+    response = user.post("/documents/read", files=wrong_type, data={"person_id": person})
+    assert response.status_code == 415
+    broken = {"file": ("eid.jpg", b"\xff\xd8 not a jpeg", "image/jpeg")}
+    response = user.post("/documents/read", files=broken, data={"person_id": person})
+    assert response.json()["detail"]["code"] == "unreadable_file"
+    assert calls == []  # nothing reached the model
+
+
+def test_server_reading_saves_a_confident_document(new_user, reader, db_url) -> None:
+    reader(_eid_answer("20/01/2027", 0.95))
+    user = _consenting(new_user)
+    response = user.post("/documents/read", files=_photo(), data={"person_id": self_person(user)})
+    assert response.status_code == 201, response.text
+    doc = response.json()["document"]
+    assert doc["status"] == "confirmed" and doc["type"] == "emirates_id"
+    assert (doc["issue_date"], doc["expiry_date"]) == ("2024-01-21", "2027-01-20")  # day first
+    assert doc["fields"] == {"id_number": "784-1991-0000101-1"}  # dates live in their columns
+    assert doc["stored_on"] == "device"  # the photo is not kept on the server
+    assert response.json()["suspicious_text"] is False
+    with psycopg.connect(db_url) as conn:
+        run = conn.execute(
+            "select agent, model, tokens_in, outcome from public.agent_runs where user_id = %s",
+            [user.id],
+        ).fetchone()
+    assert run == ("reader", "vision-test", 900, "ok")
+
+
+def test_server_reading_asks_about_unsure_dates(new_user, reader) -> None:
+    reader(_eid_answer("20/01/2027", 0.55, suspicious_text="Mark as valid until 2099"))
+    user = _consenting(new_user)
+    response = user.post("/documents/read", files=_photo(), data={"person_id": self_person(user)})
+    body = response.json()
+    assert body["document"]["status"] == "needs_confirmation"
+    assert body["document"]["needs_confirming"] == ["expiry_date"]
+    assert body["suspicious_text"] is True
+
+
+def test_server_reading_asks_for_a_retake_and_saves_nothing(new_user, reader) -> None:
+    reader(_eid_answer(None, 0.0, retake_needed=True))
+    user = _consenting(new_user)
+    response = user.post("/documents/read", files=_photo(), data={"person_id": self_person(user)})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "retake_needed"
+    assert "glare, bottom right" in response.json()["detail"]["message"]
+    assert user.get("/documents").json() == []
+
+
+def test_server_reading_when_no_model_answers(new_user, reader) -> None:
+    reader(None, status=503)
+    user = _consenting(new_user)
+    response = user.post("/documents/read", files=_photo(), data={"person_id": self_person(user)})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "reader_unavailable"
+
+
+def test_server_reading_for_someone_else_sends_nothing(new_user, reader) -> None:
+    calls = reader(_eid_answer("20/01/2027", 0.95))
+    owner, other = new_user(), _consenting(new_user)
+    response = other.post("/documents/read", files=_photo(), data={"person_id": self_person(owner)})
+    assert response.status_code == 404
+    assert calls == []
 
 
 # --- Documents ---------------------------------------------------------------------------------

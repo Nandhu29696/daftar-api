@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from psycopg.types.json import Jsonb
 
+from app.agents.reader import ReadResult, UnreadableFile, read_document
+from app.agents.schemas import DATE_FIELDS
 from app.auth import User
 from app.config import settings
 from app.consent import require_consent
-from app.db import as_user
+from app.db import as_service, as_user
 from app.errors import api_error
+from app.gateway import GatewayError, GatewayResult, ModelGateway, get_gateway
 from app.models import Document, DocumentConfirm, DocumentCreate
+from app.models import ReadResult as ReadResponse
 
 router = APIRouter(tags=["documents"])
 
 _COLUMNS = """id, person_id, type, status, fields, confidence, issue_date, expiry_date, stored_on,
               created_at"""
 _DATE_FIELDS = ("issue_date", "expiry_date")
-_ALLOWED_UPLOADS = {"image/jpeg", "image/png", "image/heic", "image/webp", "application/pdf"}
+_ALLOWED_UPLOADS = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+_DUBAI = timezone(timedelta(hours=4))  # no daylight saving
+
+
+def dubai_today() -> date:
+    return datetime.now(_DUBAI).date()
 
 
 def _unsure_dates(body: DocumentCreate) -> list[str]:
@@ -62,33 +74,38 @@ def list_documents(user: User, person_id: UUID | None = None) -> list[dict]:
     return [_with_unsure(r) for r in rows]
 
 
-@router.post("/documents", response_model=Document, status_code=201)
-def save_document(body: DocumentCreate, user: User) -> dict:
-    """Save a document read on the phone. Unsure dates wait until the user checks them."""
+def _insert(conn: psycopg.Connection, body: DocumentCreate) -> dict:
+    """Unsure dates wait until the user checks them; everything else is confirmed now."""
     unsure = _unsure_dates(body)
     scores = [body.confidence.get(n, 0.0) for n in _DATE_FIELDS if getattr(body, n) is not None]
-    with as_user(user) as conn:
-        row = conn.execute(
-            f"""insert into public.documents
-                  (person_id, type, fields, confidence, min_confidence, issue_date, expiry_date,
-                   status, source, stored_on, confirmed_at)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'device',
-                        case when %s then now() end)
-                returning {_COLUMNS}""",  # noqa: S608
-            [
-                body.person_id,
-                body.type.value,
-                Jsonb(body.fields),
-                Jsonb(body.confidence),
-                min(scores) if scores else None,
-                body.issue_date,
-                body.expiry_date,
-                "needs_confirmation" if unsure else "confirmed",
-                body.source,
-                not unsure,
-            ],
-        ).fetchone()
+    row = conn.execute(
+        f"""insert into public.documents
+              (person_id, type, fields, confidence, min_confidence, issue_date, expiry_date,
+               status, source, stored_on, confirmed_at)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'device',
+                    case when %s then now() end)
+            returning {_COLUMNS}""",  # noqa: S608
+        [
+            body.person_id,
+            body.type.value,
+            Jsonb(body.fields),
+            Jsonb(body.confidence),
+            min(scores) if scores else None,
+            body.issue_date,
+            body.expiry_date,
+            "needs_confirmation" if unsure else "confirmed",
+            body.source,
+            not unsure,
+        ],
+    ).fetchone()
     return _with_unsure(row)
+
+
+@router.post("/documents", response_model=Document, status_code=201)
+def save_document(body: DocumentCreate, user: User) -> dict:
+    """Save a document read on the phone."""
+    with as_user(user) as conn:
+        return _insert(conn, body)
 
 
 @router.post("/documents/{document_id}/confirm", response_model=Document)
@@ -112,23 +129,94 @@ def confirm_document(document_id: UUID, body: DocumentConfirm, user: User) -> di
     return row
 
 
+# --- Server reading (D-032) ---------------------------------------------------------------------
+
+
+def _log_run(user: User, run: GatewayResult | None, outcome: str) -> None:
+    """Metrics only (agent_runs): model, tokens, cost, time. Never the image or the fields."""
+    with as_service("agent:reader") as conn:
+        conn.execute(
+            """insert into public.agent_runs
+                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome)
+               values (%s, 'reader', %s, %s, %s, %s, %s, %s)""",
+            [
+                user.id,
+                run.model if run else None,
+                run.tokens_in if run else 0,
+                run.tokens_out if run else 0,
+                run.cost_aed if run else 0,
+                run.latency_ms if run else None,
+                outcome,
+            ],
+        )
+
+
+def _as_document(read: ReadResult, person_id: UUID, source: str) -> DocumentCreate:
+    fields = read.output.fields
+    return DocumentCreate(
+        person_id=person_id,
+        type=read.output.doc_type,
+        fields={k: f.value for k, f in fields.items() if k not in DATE_FIELDS and f.value},
+        confidence={k: f.confidence for k, f in fields.items() if f.value is not None},
+        issue_date=fields["issue_date"].value if "issue_date" in fields else None,
+        expiry_date=fields["expiry_date"].value if "expiry_date" in fields else None,
+        source=source,
+    )
+
+
+def _retake_message(read: ReadResult) -> str:
+    expiry = read.output.fields.get("expiry_date")
+    where = f" ({expiry.unreadable_reason})" if expiry and expiry.unreadable_reason else ""
+    return f"The expiry date couldn't be read{where}. Take the photo again in good light."
+
+
 @router.post(
     "/documents/read",
-    status_code=202,
+    response_model=ReadResponse,
+    status_code=201,
     dependencies=[Depends(require_consent("server_processing"))],
 )
 async def read_on_server(
     user: User,
     file: Annotated[UploadFile, File(description="Photo or PDF of the document")],
     person_id: Annotated[UUID, Form()],
+    gateway: Annotated[ModelGateway, Depends(get_gateway)],
+    today: Annotated[date, Depends(dubai_today)],
 ):
-    """Read a document on the server. Allowed only with the user's server-processing consent.
+    """Read a document on the server. Allowed only with server-processing consent.
 
-    The Reader agent is connected in D-032; until then this validates the upload and answers 501.
+    The photo is read in memory and not stored. Dates read below 80% come back in
+    `document.needs_confirming` for the user to check. A photo whose expiry can't be read at
+    all is refused with `retake_needed`, saying where the problem is.
     """
     if file.content_type not in _ALLOWED_UPLOADS:
-        return api_error(415, "unsupported_file", "Send a photo (JPEG, PNG, HEIC, WebP) or a PDF.")
+        return api_error(415, "unsupported_file", "Send a photo (JPEG, PNG, WebP) or a PDF.")
     data = await file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
         return api_error(413, "file_too_large", "The file is over 10 MB. Take a smaller photo.")
-    return api_error(501, "reader_not_ready", "Server reading isn't available yet.")
+
+    # Check the person first, so nothing goes to the model for someone the user can't see.
+    with as_user(user) as conn:
+        if not conn.execute("select 1 from public.people where id = %s", [person_id]).fetchone():
+            return api_error(404, "not_found", "That person doesn't exist.")
+
+    try:
+        read = await run_in_threadpool(read_document, gateway, data, file.content_type, today)
+    except UnreadableFile as err:
+        return api_error(422, "unreadable_file", str(err))
+    except (GatewayError, ValueError):  # no provider answered, or no valid JSON after a repair
+        await run_in_threadpool(_log_run, user, None, "error")
+        return api_error(
+            503, "reader_unavailable", "Reading isn't working right now. Try again in a minute."
+        )
+
+    if read.output.retake_needed:
+        await run_in_threadpool(_log_run, user, read.run, "asked_user")
+        return api_error(422, "retake_needed", _retake_message(read))
+
+    source = "pdf" if file.content_type == "application/pdf" else "photo"
+    with as_user(user) as conn:
+        document = _insert(conn, _as_document(read, person_id, source))
+    outcome = "asked_user" if document.get("needs_confirming") else read.run.outcome
+    await run_in_threadpool(_log_run, user, read.run, outcome)
+    return {"document": document, "suspicious_text": read.output.suspicious_text is not None}

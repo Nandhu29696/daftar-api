@@ -93,13 +93,128 @@ def score(case: dict, got: dict) -> dict[str, float | None]:
     }
 
 
+# --- Reader only (D-032): the vision model and its checks, one document at a time --------------
+
+READER_BEHAVIOUR = ("ask_user", "retake", "suspicious_text_in")
+
+
+def predict_reader(case: dict, eval_dir: Path, gateway, pause: float) -> dict:
+    """Read each document in the case with the real Reader. Same `got` shape as predict()."""
+    import time
+    from datetime import date
+
+    from app.agents.reader import read_document
+
+    today = date.fromisoformat(case["input"]["today"])
+    got: dict = {"fields": {}, "doc_types": {}, "ask_user": [], "retake": []}
+    got["suspicious_text_in"] = []
+    for doc in case["input"]["documents"]:
+        path = eval_dir / doc["file"]
+        mime = "application/pdf" if path.suffix == ".pdf" else "image/jpeg"
+        out = read_document(gateway, path.read_bytes(), mime, today).output
+        time.sleep(pause)  # stay inside the provider's free-tier rate limit
+        got["doc_types"][doc["id"]] = out.doc_type.value
+        for name, reading in out.fields.items():
+            got["fields"][f"{doc['id']}.{name}"] = reading.value
+        # Same rule as the API: a missing or unsure expiry, or an unsure printed issue date.
+        for name in ("issue_date", "expiry_date"):
+            reading = out.fields.get(name)
+            if reading is None:
+                continue
+            missing = reading.value is None and name == "expiry_date"
+            unsure = reading.value is not None and reading.confidence < 0.80
+            if missing or unsure:
+                got["ask_user"].append(f"{doc['id']}.{name}")
+        if out.retake_needed:
+            got["retake"].append(doc["id"])
+        if out.suspicious_text:
+            got["suspicious_text_in"].append(doc["id"])
+    return got
+
+
+def score_reader(case: dict, got: dict) -> dict[str, float | None]:
+    exp = case["expected"]
+    want = expected_fields(case)
+    got_fields = got["fields"]
+    fields = (
+        sum(str(got_fields.get(k)) == str(v) for k, v in want.items()) / len(want) if want else None
+    )
+    types = exp["documents"]
+    doc_type = sum(got["doc_types"].get(d) == t["doc_type"] for d, t in types.items()) / len(types)
+    behaviour = float(all(sorted(got[k]) == sorted(exp[k]) for k in READER_BEHAVIOUR))
+    misses = [
+        f"{k}: got {got_fields.get(k)!r}, want {v!r}"
+        for k, v in want.items()
+        if str(got_fields.get(k)) != str(v)
+    ]
+    misses += [
+        f"{k}: got {sorted(got[k])}, want {sorted(exp[k])}"
+        for k in READER_BEHAVIOUR
+        if sorted(got[k]) != sorted(exp[k])
+    ]
+    return {
+        "reader_field_accuracy": fields,
+        "reader_doc_type_accuracy": doc_type,
+        "reader_behaviour_accuracy": behaviour,
+        "_misses": misses,
+    }
+
+
+def main_reader(args, cases: list[dict]) -> dict[str, float]:
+    from app.gateway import ModelGateway
+
+    gateway = ModelGateway()
+    totals: dict[str, list[float]] = {}
+    report = []
+    for case in cases:
+        inp = case["input"]
+        if not inp["documents"] or not inp["consents"]["server_processing"]:
+            continue  # nothing to read, or reading must wait for consent
+        try:
+            got = predict_reader(case, args.cases.parent, gateway, args.pause)
+            scores = score_reader(case, got)
+        except Exception as err:  # noqa: BLE001  (one failing case is reported, not fatal)
+            scores = {
+                "reader_field_accuracy": 0.0,
+                "reader_doc_type_accuracy": 0.0,
+                "reader_behaviour_accuracy": 0.0,
+                "_misses": [f"error: {type(err).__name__}: {err}"],
+            }
+        misses = scores.pop("_misses")
+        shown = ", ".join(f"{k.split('_')[1]} {v:.0%}" for k, v in scores.items() if v is not None)
+        print(f"{case['_file']}: {shown}")
+        for miss in misses:
+            print(f"    {miss}")
+        report.append({"case": case["_file"], **scores, "misses": misses})
+        for key, value in scores.items():
+            if value is not None:
+                totals.setdefault(key, []).append(value)
+    if args.report:
+        args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {key: sum(vals) / len(vals) for key, vals in totals.items()}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=Path, required=True)
     ap.add_argument("--baseline", type=Path, required=True)
+    ap.add_argument("--agent", choices=["pipeline", "reader"], default="pipeline")
+    ap.add_argument("--pause", type=float, default=2.0, help="seconds between model calls")
+    ap.add_argument("--report", type=Path, help="write per-case results as JSON")
     args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # Arabic values on a Windows console
 
     cases = load_cases(args.cases)
+    if args.agent == "reader":
+        result = main_reader(args, cases)
+        print(json.dumps(result, indent=2))
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        failed = [k for k, v in result.items() if v < baseline.get(k, 0.0)]
+        if failed:
+            print(f"Accuracy dropped below baseline: {', '.join(failed)}")
+            return 1
+        return 0
+
     try:
         import app.agents.pipeline  # noqa: F401
     except ImportError:

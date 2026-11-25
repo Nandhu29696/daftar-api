@@ -168,3 +168,16 @@ def test_gpt_oss_gets_low_reasoning_effort() -> None:
     gw.chat("reader", [])
     assert json.loads(seen[0].content)["reasoning_effort"] == "low"
     assert "reasoning_effort" not in json.loads(seen[1].content)
+
+
+def test_rate_limit_waits_as_told_but_not_too_long(monkeypatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("app.gateway.time.sleep", waits.append)
+    limited = {"retry-after": "7"}
+    gw, _ = gateway(lambda req, n: httpx.Response(429, headers=limited) if n == 1 else ok("hi"))
+    assert gw.chat("reader", []).text == "hi"
+    gw, _ = gateway(
+        lambda req, n: httpx.Response(429, headers={"retry-after": "600"}) if n == 1 else ok("hi")
+    )
+    gw.chat("reader", [])
+    assert waits == [7.0, 20.0]
