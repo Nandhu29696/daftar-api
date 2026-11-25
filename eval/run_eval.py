@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -132,12 +134,20 @@ def predict_reader(case: dict, eval_dir: Path, gateway, pause: float) -> dict:
     return got
 
 
+_SAMPLE_MARK = re.compile(r"\s*(\(sample\)|-\s*SAMPLE)\s*$", re.IGNORECASE)
+
+
+def same_value(got: object, want: object) -> bool:
+    """Exact match, ignoring the "(sample)" / "- SAMPLE" marks printed only on the fixtures."""
+    return _SAMPLE_MARK.sub("", str(got)) == _SAMPLE_MARK.sub("", str(want))
+
+
 def score_reader(case: dict, got: dict) -> dict[str, float | None]:
     exp = case["expected"]
     want = expected_fields(case)
     got_fields = got["fields"]
     fields = (
-        sum(str(got_fields.get(k)) == str(v) for k, v in want.items()) / len(want) if want else None
+        sum(same_value(got_fields.get(k), v) for k, v in want.items()) / len(want) if want else None
     )
     types = exp["documents"]
     doc_type = sum(got["doc_types"].get(d) == t["doc_type"] for d, t in types.items()) / len(types)
@@ -145,7 +155,7 @@ def score_reader(case: dict, got: dict) -> dict[str, float | None]:
     misses = [
         f"{k}: got {got_fields.get(k)!r}, want {v!r}"
         for k, v in want.items()
-        if str(got_fields.get(k)) != str(v)
+        if not same_value(got_fields.get(k), v)
     ]
     misses += [
         f"{k}: got {sorted(got[k])}, want {sorted(exp[k])}"
@@ -161,7 +171,7 @@ def score_reader(case: dict, got: dict) -> dict[str, float | None]:
 
 
 def main_reader(args, cases: list[dict]) -> dict[str, float]:
-    from app.gateway import ModelGateway
+    from app.gateway import GatewayError, ModelGateway
 
     gateway = ModelGateway()
     totals: dict[str, list[float]] = {}
@@ -171,7 +181,14 @@ def main_reader(args, cases: list[dict]) -> dict[str, float]:
         if not inp["documents"] or not inp["consents"]["server_processing"]:
             continue  # nothing to read, or reading must wait for consent
         try:
-            got = predict_reader(case, args.cases.parent, gateway, args.pause)
+            try:
+                got = predict_reader(case, args.cases.parent, gateway, args.pause)
+            except GatewayError as err:
+                # Free-tier limits: wait a minute and try the case once more, so a busy
+                # provider is not scored as a wrong answer.
+                print(f"{case['_file']}: {err.attempts[-1].get('error')}, retrying in 60 s")
+                time.sleep(60)
+                got = predict_reader(case, args.cases.parent, gateway, args.pause)
             scores = score_reader(case, got)
         except Exception as err:  # noqa: BLE001  (one failing case is reported, not fatal)
             scores = {

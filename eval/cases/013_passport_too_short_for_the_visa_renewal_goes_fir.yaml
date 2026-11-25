@@ -50,7 +50,7 @@ expected:
       fields:
         insurer: Gulf Shield Insurance (sample)
         policy_number: SMP-INS-000202
-        member_name: Omar Haddad
+        member_name: عمر حداد
         issue_date: '2026-09-01'
         expiry_date: '2027-08-31'
     o_eid:

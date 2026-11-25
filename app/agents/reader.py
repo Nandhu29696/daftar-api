@@ -31,6 +31,9 @@ MAX_SIDE_PX = 2000  # enough for small print; keeps the request well under provi
 PDF_DPI = 200
 UNSURE = 0.5  # confidence given to a value the code doubts; below the 0.80 threshold
 LONGEST_VALIDITY_YEARS = 15  # no UAE life-admin document runs longer (passports: 10)
+# Documents with a fixed term. UAE health insurance is issued for one year (a little more
+# allows for a late start date).
+MAX_VALIDITY_DAYS = {DocType.HEALTH_INSURANCE: 400}
 AMOUNT_FIELDS = {"annual_rent_aed"}  # stored as digits: "AED 85,000.00" -> "85000"
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
@@ -139,6 +142,18 @@ def check(output: ReaderOutput, today: date) -> ReaderOutput:
         expiry_date = date.fromisoformat(expiry.value)
         if expiry_date.year > today.year + LONGEST_VALIDITY_YEARS:
             fields["expiry_date"] = _doubt(expiry, "expiry is later than any such document runs")
+        max_days = MAX_VALIDITY_DAYS.get(doc_type)
+        if (
+            max_days
+            and issue
+            and issue.value
+            and (expiry_date - date.fromisoformat(issue.value)).days > max_days
+        ):
+            # A misread digit (٢٠٢٦ read as 2024) shows up as an impossible validity period.
+            fields["issue_date"] = _doubt(issue, "longer than such a document is ever valid")
+            fields["expiry_date"] = _doubt(
+                fields["expiry_date"], "longer than such a document is ever valid"
+            )
         if issue and issue.value and date.fromisoformat(issue.value) >= expiry_date:
             fields["issue_date"] = _doubt(issue, "issue date is not before the expiry date")
             fields["expiry_date"] = _doubt(

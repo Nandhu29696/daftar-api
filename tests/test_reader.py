@@ -189,3 +189,15 @@ def test_read_document_sends_the_photo_and_returns_checked_output() -> None:
 def test_rent_is_stored_as_digits(printed) -> None:
     out = check(output("tenancy_contract", annual_rent_aed=printed), TODAY)
     assert out.fields["annual_rent_aed"].value == "85000"
+
+
+def test_insurance_valid_for_years_is_a_misread() -> None:
+    """٢٠٢٦ misread as 2024 makes a one-year card look three years long: ask, don't store."""
+    misread = check(
+        output("health_insurance", issue_date="2024-09-01", expiry_date="2027-08-31"), TODAY
+    )
+    assert sorted(misread.low_confidence_fields()) == ["expiry_date", "issue_date"]
+    normal = check(
+        output("health_insurance", issue_date="2026-09-01", expiry_date="2027-08-31"), TODAY
+    )
+    assert normal.low_confidence_fields() == []

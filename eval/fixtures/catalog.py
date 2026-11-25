@@ -123,7 +123,9 @@ def insurance(id_, person, insurer, policy, issue, expiry, **kw) -> Doc:
             Row("Valid From", "صالحة من", dmy(issue), key="issue_date"),
             Row("Valid To", "صالحة حتى", dmy(expiry), key="expiry_date"),
         ],
-        {"insurer": insurer, "policy_number": policy, "member_name": p.en,
+        # An Arabic-only card prints only the Arabic name, so that is the right answer.
+        {"insurer": insurer, "policy_number": policy,
+         "member_name": p.ar if kw.get("lang") == "ar" else p.en,
          "issue_date": issue, "expiry_date": expiry},
         **kw,
     )  # fmt: skip
