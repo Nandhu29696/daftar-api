@@ -6,12 +6,14 @@ input:
     - file: fixtures/sample_emirates_id_en.jpg
     - file: fixtures/sample_residence_visa_en.jpg
     - file: fixtures/sample_health_insurance_en.pdf
+    - file: fixtures/sample_passport_en.jpg
   today: "2026-12-01"
 expected:
   fields:
     emirates_id.expiry_date: "2027-01-20"
     residence_visa.expiry_date: "2027-01-15"
     health_insurance.expiry_date: "2027-06-30"
+    passport.expiry_date: "2030-05-01"
   plan_order:
     - residence_visa
     - emirates_id
