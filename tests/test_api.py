@@ -382,6 +382,52 @@ def test_delete_my_data_removes_everything(new_user, db_url) -> None:
     assert logged == 1  # the deletion itself is kept as evidence
 
 
+def test_delete_my_data_removes_the_sign_in_account(new_user, db_url) -> None:
+    user = new_user()
+    assert user.delete("/me").status_code == 204
+    with psycopg.connect(db_url) as conn:
+        accounts = conn.execute("select count(*) from auth.users where id = %s", [user.id])
+        assert accounts.fetchone()[0] == 0
+
+
+def test_delete_stops_before_anything_if_files_cannot_go(new_user, db_url, monkeypatch) -> None:
+    from app.config import settings
+    from app.routers import me
+
+    user = new_user()
+    monkeypatch.setattr(me, "_user_files", lambda _uid: [f"{user.id}/eid.jpg"])
+    monkeypatch.setattr(settings, "supabase_service_role_key", "")
+    r = user.delete("/me")
+    assert r.status_code == 503
+    assert r.json()["detail"]["code"] == "delete_unavailable"
+    assert user.get("/me").status_code == 200  # nothing was deleted
+    with psycopg.connect(db_url) as conn:
+        accounts = conn.execute("select count(*) from auth.users where id = %s", [user.id])
+        assert accounts.fetchone()[0] == 1
+
+
+def test_delete_with_files_uses_the_storage_api(new_user, monkeypatch) -> None:
+    from app.config import settings
+    from app.routers import me
+
+    user = new_user()
+    calls = []
+
+    def fake_request(method, url, **kw):
+        calls.append((method, url, kw["json"], kw["headers"]["Authorization"]))
+        return httpx.Response(200, json=[])
+
+    monkeypatch.setattr(me, "_user_files", lambda _uid: [f"{user.id}/eid.jpg"])
+    monkeypatch.setattr(settings, "supabase_service_role_key", "service-key")
+    monkeypatch.setattr(me.httpx, "request", fake_request)
+    assert user.delete("/me").status_code == 204
+    method, url, body, auth = calls[0]
+    assert method == "DELETE"
+    assert url.endswith("/storage/v1/object/documents")
+    assert body == {"prefixes": [f"{user.id}/eid.jpg"]}
+    assert auth == "Bearer service-key"
+
+
 # --- Two-step sign-in (D-044) -----------------------------------------------------------------
 
 
