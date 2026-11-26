@@ -1,11 +1,18 @@
-"""Shared fixtures for API tests that need the local Supabase database.
+"""Shared fixtures for API tests that need a database with Daftar's migrations.
 
-Start it with `supabase db start` (or `npx supabase db start`). Without a reachable database
-these tests are skipped, so the pure unit tests still run anywhere.
+These tests create sign-up accounts directly in `auth.users` and delete them afterwards, so
+they run only when you name the database on purpose:
+
+    $env:TEST_DATABASE_URL = "postgresql://..."   # a test or UAT database, never production
+    pytest -q
+
+Without TEST_DATABASE_URL they are skipped and the unit tests still run anywhere. The normal
+DATABASE_URL in .env is never used by tests.
 """
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -18,21 +25,20 @@ from fastapi.testclient import TestClient
 from app.config import settings
 
 TEST_JWT_SECRET = "test-only-secret-with-at-least-32-characters!!"  # noqa: S105
-
-
-def _db_available() -> bool:
-    try:
-        with psycopg.connect(settings.database_url, connect_timeout=2):
-            return True
-    except psycopg.OperationalError:
-        return False
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 
 @pytest.fixture(scope="session")
 def db_url() -> str:
-    if not _db_available():
-        pytest.skip("local Supabase database not running (supabase db start)")
-    return settings.database_url
+    if not TEST_DATABASE_URL:
+        pytest.skip("set TEST_DATABASE_URL to run the database tests")
+    try:
+        with psycopg.connect(TEST_DATABASE_URL, connect_timeout=10):
+            pass
+    except psycopg.OperationalError as err:
+        pytest.skip(f"TEST_DATABASE_URL not reachable: {err}")
+    settings.database_url = TEST_DATABASE_URL  # the app's pool uses it from here on
+    return TEST_DATABASE_URL
 
 
 @pytest.fixture(scope="session")
