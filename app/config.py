@@ -28,6 +28,9 @@ class Settings(BaseSettings):
 
     supabase_service_role_key: str = ""
 
+    # Push reminders (D-051): the Firebase service-account key. Kept in secrets/, never in git.
+    firebase_service_account_file: str = "secrets/firebase-service-account.json"
+
     # Web origins allowed to call the API from a browser, comma-separated
     # (e.g. "https://daftar.pages.dev"). In development any localhost port is allowed too.
     cors_origins: str = ""

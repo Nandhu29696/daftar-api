@@ -9,6 +9,8 @@ services:
     volumes:
       # The settings file (keys, database URL) stays on the server, outside the image.
       - ./secrets/api.env:/srv/.env.${DAFTAR_ENV:-uat}:ro  # secrets/ is chmod 700 on the host
+      # Firebase key for push reminders (app/push.py reads secrets/firebase-service-account.json).
+      - ./secrets/firebase-service-account.json:/srv/secrets/firebase-service-account.json:ro
     expose:
       - "8000"
     healthcheck:

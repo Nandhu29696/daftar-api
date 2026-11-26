@@ -26,10 +26,17 @@ echo "==> Uploading to $TARGET:$REMOTE_DIR"
 ssh "$TARGET" "sudo mkdir -p $REMOTE_DIR/api $REMOTE_DIR/secrets && sudo chown -R \$(id -un) $REMOTE_DIR && chmod 700 $REMOTE_DIR/secrets"
 scp -q /tmp/daftar-api.tgz deploy/docker-compose.yml deploy/Caddyfile "$TARGET:$REMOTE_DIR/"
 scp -q "$SETTINGS" "$TARGET:$REMOTE_DIR/secrets/api.env"
+# Push reminders (D-051): the Firebase service-account key, if present on this PC.
+if [ -f secrets/firebase-service-account.json ]; then
+  scp -q secrets/firebase-service-account.json "$TARGET:$REMOTE_DIR/secrets/firebase-service-account.json"
+else
+  echo "    (no secrets/firebase-service-account.json: push reminders stay off on the server)"
+  ssh "$TARGET" "touch $REMOTE_DIR/secrets/firebase-service-account.json"
+fi
 rm -f /tmp/daftar-api.tgz
 
 echo "==> Building and starting"
-ssh "$TARGET" "set -e; cd $REMOTE_DIR && chmod 644 secrets/api.env && rm -rf api/* && tar -xzf daftar-api.tgz -C api && rm daftar-api.tgz && \
+ssh "$TARGET" "set -e; cd $REMOTE_DIR && chmod 644 secrets/api.env secrets/firebase-service-account.json && rm -rf api/* && tar -xzf daftar-api.tgz -C api && rm daftar-api.tgz && \
   printf 'API_DOMAIN=%s\nDAFTAR_ENV=%s\n' '$DOMAIN' '$ENV_NAME' > .env && \
   sudo docker compose up -d --build && sudo docker compose ps"
 

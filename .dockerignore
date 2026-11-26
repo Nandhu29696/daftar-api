@@ -1,4 +1,5 @@
 # Secrets are mounted at run time, never baked into the image.
+secrets/
 .env
 .env.*
 .venv/
