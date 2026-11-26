@@ -380,3 +380,62 @@ def test_delete_my_data_removes_everything(new_user, db_url) -> None:
         ).fetchone()[0]
     assert left == 0
     assert logged == 1  # the deletion itself is kept as evidence
+
+
+# --- Two-step sign-in (D-044) -----------------------------------------------------------------
+
+
+def enrol_authenticator(db_url: str, user_id: str, status: str = "verified") -> None:
+    """What finishing enrolment in the app leaves behind in Supabase Auth."""
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute(
+            """insert into auth.mfa_factors
+                 (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+               values (gen_random_uuid(), %s, %s, 'totp', %s, now(), now())""",
+            [user_id, f"phone-{status}", status],
+        )
+
+
+def with_aal(user, aal: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_token(user.id, aal=aal)}"}
+
+
+def test_without_an_authenticator_a_password_session_is_enough(new_user, client) -> None:
+    user = new_user()
+    assert client.get("/me", headers=with_aal(user, "aal1")).status_code == 200
+
+
+def test_unfinished_enrolment_does_not_lock_the_user_out(new_user, client, db_url) -> None:
+    user = new_user()
+    enrol_authenticator(db_url, user.id, status="unverified")
+    assert client.get("/me", headers=with_aal(user, "aal1")).status_code == 200
+
+
+def test_with_an_authenticator_the_code_is_required(new_user, client, db_url) -> None:
+    user = new_user()
+    enrol_authenticator(db_url, user.id)
+
+    for path in ("/me", "/people", "/documents", "/plan"):
+        r = client.get(path, headers=with_aal(user, "aal1"))
+        assert r.status_code == 401, path
+        assert r.json()["detail"]["code"] == "mfa_required"
+    assert client.delete("/me", headers=with_aal(user, "aal1")).status_code == 401
+
+    assert client.get("/me", headers=with_aal(user, "aal2")).status_code == 200
+    assert client.get("/people", headers=with_aal(user, "aal2")).json()
+
+
+def test_database_hides_rows_from_a_password_only_session(new_user, db_url) -> None:
+    """RLS holds even if a caller skips the API (e.g. straight to Supabase)."""
+    user = new_user()
+    enrol_authenticator(db_url, user.id)
+
+    def visible_people(aal: str) -> int:
+        claims = json.dumps({"sub": user.id, "role": "authenticated", "aal": aal})
+        with psycopg.connect(db_url) as conn, conn.transaction():
+            conn.execute("set local role authenticated")
+            conn.execute("select set_config('request.jwt.claims', %s, true)", [claims])
+            return conn.execute("select count(*) from public.people").fetchone()[0]
+
+    assert visible_people("aal1") == 0
+    assert visible_people("aal2") == 1

@@ -2,7 +2,8 @@
 
 `as_user` opens a transaction, switches to the `authenticated` role and sets the caller's JWT
 claims, exactly as Supabase's own API does. Every RLS policy in supabase/migrations then applies:
-the API cannot read or change another user's rows even if its own code has a bug.
+the API cannot read or change another user's rows even if its own code has a bug. A user with an
+authenticator app enrolled must present an aal2 session (D-044), or gets code `mfa_required`.
 
 `as_service` is for agents that must work across users (the Watcher's daily check, writing
 plans and agent_runs). It bypasses RLS, so it records which agent acted in the audit log.
@@ -15,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import psycopg
+from fastapi import HTTPException, status
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -57,6 +59,17 @@ def as_user(user: CurrentUser) -> Iterator[psycopg.Connection]:
         conn.execute("set local role authenticated")
         conn.execute("select set_config('request.jwt.claims', %s, true)", [json.dumps(user.claims)])
         conn.execute("select set_config('app.actor', 'user', true)")
+        # D-044: with an authenticator app enrolled, only an aal2 session reaches the data.
+        # RLS enforces this anyway (migration 20261127000001); checking here gives the app a
+        # clear answer instead of empty lists.
+        if not conn.execute("select public.mfa_ok() as ok").fetchone()["ok"]:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "code": "mfa_required",
+                    "message": "Enter the code from your authenticator app to continue.",
+                },
+            )
         yield conn
 
 
