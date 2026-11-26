@@ -1,0 +1,30 @@
+# Agent evaluation: the golden cases at temperature 0. Fails if accuracy drops below the baseline.
+# Calls real models, so it runs nightly, on demand, and on PRs labelled "eval" (not on every push).
+name: Agent eval
+
+on:
+  schedule:
+    - cron: "0 22 * * *" # 02:00 Gulf Standard Time
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'eval')
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - name: Run golden cases
+        env:
+          MODEL_GATEWAY_URL: ${{ secrets.MODEL_GATEWAY_URL }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: uv run python eval/run_eval.py --cases eval/cases --baseline eval/baseline.json
