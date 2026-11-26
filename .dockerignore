@@ -7,3 +7,8 @@
 .ruff_cache/
 *.egg-info/
 tests/
+eval/
+supabase/
+deploy/
+secrets/
+.git/

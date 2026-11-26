@@ -14,7 +14,7 @@ from app.agents.planner_core import build_plan
 from app.agents.schemas import DocType, DocumentFacts
 from tests.seed_rules import SEED_RULES
 
-CASES_DIR = Path(__file__).resolve().parents[3] / "eval" / "cases"
+CASES_DIR = Path(__file__).resolve().parents[1] / "eval" / "cases"
 CASES = [yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted(CASES_DIR.glob("*.yaml"))]
 PLAN_CASES = [c for c in CASES if c["expected"]["plan_order"] is not None]
 

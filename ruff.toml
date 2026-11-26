@@ -1,4 +1,4 @@
-# Shared by the pre-commit hook (runs from the repo root) and services/api.
+# Used by ruff in this repo and by the pre-commit hook.
 line-length = 100
 target-version = "py312"
 

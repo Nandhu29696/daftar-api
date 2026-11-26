@@ -4,8 +4,8 @@ Each case in eval/cases/*.yaml gives a sample document and what Daftar must prod
 the extracted fields and the order of the renewal plan. The run scores field accuracy and
 plan-order accuracy and fails if either drops below eval/baseline.json.
 
-Usage (from services/api):  uv run python ../../eval/run_eval.py --cases ../../eval/cases \
-                                   --baseline ../../eval/baseline.json
+Usage (from the repo root):  python eval/run_eval.py --cases eval/cases \
+                                    --baseline eval/baseline.json
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-# Run from services/api so that `app` (the backend package) is importable.
+# Run from the repo root so that `app` (the backend package) is importable.
 sys.path.insert(0, str(Path.cwd()))
 
 

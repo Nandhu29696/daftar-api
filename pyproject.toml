@@ -35,8 +35,12 @@ dev = [
 package = false
 
 [tool.ruff]
-extend = "../../ruff.toml"
+extend = "ruff.toml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+# Only the API package; eval/, supabase/, deploy/ and secrets/ are not Python packages to ship.
+include = ["app*"]

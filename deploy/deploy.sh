@@ -3,14 +3,14 @@
 #
 #   bash deploy/deploy.sh <ssh-user>@<server-ip> <api-domain> [uat|prod]
 #
-# Copies the API code and the compose files, uploads services/api/.env.<env> as the server's
+# Copies the API code and the compose files, uploads .env.<env> as the server's
 # settings file (inside a folder only the deploy user can open), then builds and restarts the containers.
 set -euo pipefail
 
 TARGET=${1:?usage: deploy.sh user@host api-domain [uat|prod]}
 DOMAIN=${2:?usage: deploy.sh user@host api-domain [uat|prod]}
 ENV_NAME=${3:-uat}
-SETTINGS="services/api/.env.${ENV_NAME}"
+SETTINGS=".env.${ENV_NAME}"
 REMOTE_DIR="/opt/daftar"
 
 [ -f "$SETTINGS" ] || { echo "Missing $SETTINGS"; exit 1; }
@@ -19,7 +19,8 @@ echo "==> Packing API code"
 tar -czf /tmp/daftar-api.tgz \
   --exclude='.env' --exclude='.env.*' --exclude='.venv' --exclude='__pycache__' \
   --exclude='*.egg-info' --exclude='.pytest_cache' --exclude='.ruff_cache' \
-  -C services/api .
+  --exclude='./.git' --exclude='./secrets' --exclude='./eval' --exclude='./supabase' \
+  --exclude='./deploy' --exclude='./tests' -C . .
 
 echo "==> Uploading to $TARGET:$REMOTE_DIR"
 ssh "$TARGET" "sudo mkdir -p $REMOTE_DIR/api $REMOTE_DIR/secrets && sudo chown -R \$(id -un) $REMOTE_DIR && chmod 700 $REMOTE_DIR/secrets"

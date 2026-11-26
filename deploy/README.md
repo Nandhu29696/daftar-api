@@ -32,7 +32,7 @@ automatically, and Caddy can get a certificate for it.
 
 ## 3. Deploy (every release)
 
-From the repo root in Git Bash, with `services/api/.env.uat` filled in:
+From the repo root in Git Bash, with `.env.uat` filled in:
 
 ```sh
 bash deploy/deploy.sh <user>@<server-ip> api-uat.<your-domain> uat
@@ -46,7 +46,7 @@ Then put the address into the app: `apps/mobile/env/uat.json` → `API_BASE_URL`
 
 ## 4. Settings on the server
 
-`services/api/.env.uat` becomes `/opt/daftar/secrets/api.env`. It holds the Groq key and the UAT
+`.env.uat` becomes `/opt/daftar/secrets/api.env`. It holds the Groq key and the UAT
 database URL, so it never goes into git or the Docker image. For the web app, add its address to
 `CORS_ORIGINS` there.
 

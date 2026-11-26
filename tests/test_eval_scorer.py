@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-EVAL_DIR = Path(__file__).resolve().parents[3] / "eval"
+EVAL_DIR = Path(__file__).resolve().parents[1] / "eval"
 _spec = importlib.util.spec_from_file_location("run_eval", EVAL_DIR / "run_eval.py")
 run_eval = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(run_eval)

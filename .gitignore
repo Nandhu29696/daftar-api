@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Env and secrets: never commit
+.env
+.env.*
+!.env.example
+secrets/
+**/google-services.json
+
+# Supabase CLI
+supabase/.branches/
+supabase/.temp/
+
+# Real documents must never be committed (fixtures are fictional samples only)
+eval/fixtures/real/
+**/*.real.*
+reader-report.json
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

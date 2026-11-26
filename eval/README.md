@@ -20,7 +20,7 @@ no official design, emblem or security feature. Never add a real document here.
 To change a case or document, edit `catalog.py` and run, from the repo root:
 
 ```sh
-cd services/api && uv sync && uv run python ../../eval/fixtures/build.py
+python eval/fixtures/build.py
 ```
 
 ## The 40 cases
@@ -44,18 +44,17 @@ A guessed date where the case expects a question fails `behaviour_accuracy` even
 right. Not guessing is the point.
 
 The plan-order cases are also checked against the planning code on every test run
-(`services/api/tests/test_golden_plans.py`), so the cases and the code cannot drift apart.
+(`tests/test_golden_plans.py`), so the cases and the code cannot drift apart.
 
 ## Reader only (D-032)
 
 Until the whole pipeline exists, the Reader can be scored on its own. It sends each case's
-images to the live vision model (`READER_MODEL` in `services/api/.env`), so it costs model
+images to the live vision model (`READER_MODEL` in `.env`), so it costs model
 calls and needs the key:
 
 ```sh
-cd services/api
-uv run python ../../eval/run_eval.py --agent reader --cases ../../eval/cases \
-    --baseline ../../eval/baseline.json --pause 25 --report reader-report.json
+python eval/run_eval.py --agent reader --cases eval/cases \
+    --baseline eval/baseline.json --pause 30 --report reader-report.json
 ```
 
 | Metric | A case passes when |

@@ -10,7 +10,7 @@ ENV_FILE = ".env" if DAFTAR_ENV == "local" else f".env.{DAFTAR_ENV}"
 
 
 class Settings(BaseSettings):
-    """Read from environment variables, then services/api/.env (or .env.<DAFTAR_ENV>)."""
+    """Read from environment variables, then .env (or .env.<DAFTAR_ENV>)."""
 
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
