@@ -439,3 +439,71 @@ def test_database_hides_rows_from_a_password_only_session(new_user, db_url) -> N
 
     assert visible_people("aal1") == 0
     assert visible_people("aal2") == 1
+
+
+# --- Push reminders (D-087, D-051) ------------------------------------------------------------
+
+PHONE = "fcm-token-" + "a" * 60
+
+
+def test_phone_registers_once_and_can_be_removed(new_user) -> None:
+    user = new_user()
+    assert user.get("/devices").json() == {"count": 0}
+    body = {"token": PHONE, "platform": "android"}
+    assert user.put("/devices", json=body).status_code == 204
+    assert user.put("/devices", json=body).status_code == 204  # refresh, not a duplicate
+    assert user.get("/devices").json() == {"count": 1}
+
+    assert user.delete(f"/devices/{PHONE}").status_code == 204
+    assert user.get("/devices").json() == {"count": 0}
+
+
+def test_a_phone_moves_to_whoever_signs_in_on_it(new_user) -> None:
+    first, second = new_user(), new_user()
+    body = {"token": PHONE, "platform": "android"}
+    first.put("/devices", json=body)
+    second.put("/devices", json=body)
+    assert first.get("/devices").json() == {"count": 0}
+    assert second.get("/devices").json() == {"count": 1}
+
+
+def test_users_cannot_remove_each_others_phones(new_user) -> None:
+    owner, other = new_user(), new_user()
+    owner.put("/devices", json={"token": PHONE, "platform": "ios"})
+    assert other.delete(f"/devices/{PHONE}").status_code == 204  # nothing to delete for them
+    assert owner.get("/devices").json() == {"count": 1}
+
+
+def test_test_reminder_sends_to_each_phone_and_drops_dead_ones(new_user, monkeypatch) -> None:
+    from app import push
+
+    user = new_user()
+    live, dead = PHONE, "fcm-token-" + "d" * 60
+    for token in (live, dead):
+        user.put("/devices", json={"token": token, "platform": "android"})
+
+    class FakeFcm:
+        sent: list[str] = []
+
+        def send(self, token, message):
+            self.sent.append(token)
+            return push.SendResult.GONE if token == dead else push.SendResult.SENT
+
+    fake = FakeFcm()
+    monkeypatch.setattr(push, "get_fcm", lambda: fake)
+    r = user.post("/devices/test")
+    assert r.status_code == 200
+    assert r.json() == {"sent": 1, "gone": 1, "failed": 0}
+    assert sorted(fake.sent) == sorted([live, dead])
+    assert user.get("/devices").json() == {"count": 1}
+
+
+def test_deleting_everything_removes_phones(new_user, db_url) -> None:
+    user = new_user()
+    user.put("/devices", json={"token": PHONE, "platform": "android"})
+    assert user.delete("/me").status_code == 204
+    with psycopg.connect(db_url) as conn:
+        left = conn.execute(
+            "select count(*) from public.device_tokens where token = %s", [PHONE]
+        ).fetchone()[0]
+    assert left == 0

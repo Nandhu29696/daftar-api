@@ -73,6 +73,9 @@ class TestUser:
     def post(self, path, **kw):
         return self._client.post(path, headers=self.headers, **kw)
 
+    def put(self, path, **kw):
+        return self._client.put(path, headers=self.headers, **kw)
+
     def patch(self, path, **kw):
         return self._client.patch(path, headers=self.headers, **kw)
 
