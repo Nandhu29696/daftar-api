@@ -7,7 +7,7 @@ Once a day it
 2. sends one push reminder per user when a milestone is reached: the window opens, 30, 7 and
    1 day(s) before, the expiry day, and the day after. Several documents make one message.
    Lock-screen text names the document type only, never a person's name or a number;
-3. returns the users with something in window, for the Planner (D-035) to plan.
+3. asks the Planner (D-035) to plan for users with something in window, then reminds them.
 
 No model is called. It runs as the service role and writes `agent:watcher` to the audit log.
 
@@ -191,6 +191,8 @@ def run_once(
     *,
     fcm: FcmClient | None = None,
     user_ids: list[str] | None = None,
+    plan: bool = True,
+    gateway=None,
 ) -> RunResult:
     """One daily check. `user_ids` limits it to some accounts (tests share a database)."""
     today = today or today_in_dubai()
@@ -203,6 +205,17 @@ def run_once(
     for d in active:
         by_user[d.user_id].append(d)
     result.needs_plan = sorted(by_user)
+
+    # Plan first, so a reminder opens onto a ready plan (D-035). Only users whose plan
+    # changed reach the model; a failure for one user doesn't stop the rest.
+    if plan:
+        from app.agents.planner import plan_for_user
+
+        for user_id in result.needs_plan:
+            try:
+                plan_for_user(user_id, today, gateway=gateway)
+            except Exception:
+                log.exception("planning failed for one user")
 
     if fcm is None:
         try:

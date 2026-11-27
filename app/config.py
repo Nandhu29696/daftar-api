@@ -28,6 +28,9 @@ class Settings(BaseSettings):
 
     supabase_service_role_key: str = ""
 
+    # Renewal rules differ by emirate; users have no emirate field yet (D-035).
+    default_emirate: str = "DXB"
+
     # Push reminders (D-051): the Firebase service-account key. Kept in secrets/, never in git.
     firebase_service_account_file: str = "secrets/firebase-service-account.json"
 
