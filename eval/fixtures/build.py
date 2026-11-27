@@ -264,8 +264,10 @@ def case_yaml(case: Case) -> dict:
 
 
 def main() -> None:
-    for doc in DOCS.values():
-        build_image(doc)
+    # --cases-only rewrites the YAML cases and leaves the rendered photos as they are.
+    if "--cases-only" not in sys.argv:
+        for doc in DOCS.values():
+            build_image(doc)
     CASES_DIR.mkdir(exist_ok=True)
     for old in CASES_DIR.glob("*.yaml"):
         old.unlink()
