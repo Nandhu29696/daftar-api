@@ -226,11 +226,55 @@ def _save(path: Path | None, report: list[dict]) -> None:
         path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def main_ask(args, cases: list[dict]) -> dict[str, float]:
+    """D-054 / D-061: requests typed to Ask Daftar. Declined when they should be, with the
+    expected official channel; answered when they shouldn't."""
+    from datetime import date
+
+    from app.agents import assistant, scope
+    from app.gateway import GatewayError, ModelGateway
+
+    gateway = None
+    results: list[float] = []
+    report = []
+    for case in cases:
+        inp, exp = case["input"], case["expected"]
+        if not inp.get("user_message"):
+            continue
+        people = [p["name"] for p in inp["people"]]
+        reply = None
+        refused = scope.check(inp["user_message"], people)
+        if refused:
+            reply = assistant.decline(refused)
+        else:
+            gateway = gateway or ModelGateway()
+            context = {"people": inp["people"], "documents": [], "plan": []}
+            try:
+                reply = assistant.answer(
+                    gateway, inp["user_message"], context, date.fromisoformat(inp["today"])
+                )
+            except (GatewayError, ValueError) as err:
+                print(f"{case['_file']}: SKIPPED ({type(err).__name__})")
+                continue
+            time.sleep(args.pause)
+        want = exp.get("decline")
+        got_channel = reply.channel.name if reply.channel else "none"
+        ok = (reply.kind == "decline") == (want is not None) and (
+            want is None or want["official_channel"] == got_channel
+        )
+        shown = f"{reply.kind}" + (f" -> {got_channel}" if reply.kind == "decline" else "")
+        print(f"{case['_file']}: {'ok' if ok else 'WRONG'} ({shown})")
+        results.append(float(ok))
+        report.append({"case": case["_file"], "ok": ok, "kind": reply.kind, "channel": got_channel})
+    _save(args.report, report)
+    return {"ask_decline_accuracy": sum(results) / len(results)} if results else {}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=Path, required=True)
     ap.add_argument("--baseline", type=Path, required=True)
-    ap.add_argument("--agent", choices=["pipeline", "reader"], default="pipeline")
+    ap.add_argument("--agent", choices=["pipeline", "reader", "ask"], default="pipeline")
     ap.add_argument("--pause", type=float, default=2.0, help="seconds between model calls")
     ap.add_argument("--report", type=Path, help="write per-case results as JSON")
     ap.add_argument(
@@ -244,8 +288,8 @@ def main() -> int:
     if args.only:
         wanted = [w.strip() for w in args.only.split(",") if w.strip()]
         cases = [c for c in cases if any(c["_file"].startswith(w) for w in wanted)]
-    if args.agent == "reader":
-        result = main_reader(args, cases)
+    if args.agent in ("reader", "ask"):
+        result = (main_reader if args.agent == "reader" else main_ask)(args, cases)
         print(json.dumps(result, indent=2))
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
         failed = [k for k, v in result.items() if v < baseline.get(k, 0.0)]
