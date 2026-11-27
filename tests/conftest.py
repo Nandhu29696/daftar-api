@@ -22,7 +22,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import settings
+# Tests never call a second model provider, whatever the developer's .env says. Set before
+# app.config is imported; environment variables win over .env.
+os.environ["FALLBACK_PROVIDER"] = ""
+
+from app.config import settings  # noqa: E402
 
 TEST_JWT_SECRET = "test-only-secret-with-at-least-32-characters!!"  # noqa: S105
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")

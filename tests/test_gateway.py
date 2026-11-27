@@ -154,6 +154,7 @@ def test_groq_uses_its_url_key_and_planner_model() -> None:
         groq_api_key="gsk_test",
         groq_model="openai/gpt-oss-120b",
         reader_model="qwen/qwen3.8-27b",
+        fallback_provider="",  # whatever .env says
     )
     (groq,) = providers_from(cfg)
     assert groq.base_url == "https://api.groq.com/openai/v1"
