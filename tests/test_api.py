@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import io
 import json
 import time
+from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
-from PIL import Image
 
 from app.db import as_service
 from app.gateway import ModelGateway, Provider, get_gateway
@@ -158,9 +157,9 @@ def reader(client):
 
 
 def _photo() -> dict:
-    buf = io.BytesIO()
-    Image.new("RGB", (60, 40), "white").save(buf, format="JPEG")
-    return {"file": ("eid.jpg", buf.getvalue(), "image/jpeg")}
+    """A real sample card: a blank image would fail the photo checks (too small, blurred)."""
+    data = (Path(__file__).parent.parent / "eval" / "fixtures" / "img" / "a_eid.jpg").read_bytes()
+    return {"file": ("eid.jpg", data, "image/jpeg")}
 
 
 def _consenting(new_user):
