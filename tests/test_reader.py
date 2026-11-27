@@ -201,3 +201,94 @@ def test_insurance_valid_for_years_is_a_misread() -> None:
         output("health_insurance", issue_date="2026-09-01", expiry_date="2027-08-31"), TODAY
     )
     assert normal.low_confidence_fields() == []
+
+
+# --- A second look at dates that don't fit together ----------------------------------------------
+
+
+def _insurance(issue: str, expiry: str) -> dict:
+    return {
+        "doc_type": "health_insurance",
+        "doc_type_confidence": 0.95,
+        "language": ["ar"],
+        "fields": {
+            "policy_number": {"value": "SMP-INS-000202", "confidence": 0.95},
+            "member_name": {"value": "عمر حداد", "confidence": 0.9},
+            "insurer": {"value": "Gulf Shield", "confidence": 0.9},
+            "issue_date": {"value": issue, "confidence": 0.9},
+            "expiry_date": {"value": expiry, "confidence": 0.9},
+        },
+    }
+
+
+def _gateway(answers: list) -> tuple[ModelGateway, list[dict]]:
+    """Replies with each answer in turn: a dict as model JSON, an int as that HTTP status."""
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        answer = answers[min(len(seen), len(answers)) - 1]
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={"error": "busy"})
+        return httpx.Response(
+            200,
+            json={
+                "model": "vision-test",
+                "choices": [{"message": {"content": json.dumps(answer)}}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 100},
+            },
+        )
+
+    provider = Provider("test", "http://model.test/v1", "", "vision-test", "text-test")
+    return ModelGateway([provider], transport=httpx.MockTransport(handler), backoff_seconds=0), seen
+
+
+def test_a_misread_year_gets_a_second_look_and_is_corrected() -> None:
+    gw, seen = _gateway(
+        [
+            _insurance("2024-09-01", "2027-08-31"),  # ٢٠٢٦ read as 2024
+            {
+                "issue_date": {"value": "٠١/٠٩/٢٠٢٦", "confidence": 0.93},
+                "expiry_date": {"value": "2027-08-31", "confidence": 0.94},
+            },
+        ]
+    )
+    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+
+    assert len(seen) == 2
+    second = seen[1]["messages"]
+    assert second[1]["content"][1]["image_url"]  # the same photo again
+    assert "2024-09-01" in second[-1]["content"] and "longer than" in second[-1]["content"]
+    assert result.output.fields["issue_date"] == reading("2026-09-01", 0.93)
+    assert result.output.low_confidence_fields() == []
+    assert result.output.fields["member_name"].value == "عمر حداد"  # other fields kept
+    assert result.run.tokens_in == 2000  # both calls are logged and costed
+
+
+def test_the_same_misread_twice_is_still_asked_about() -> None:
+    gw, seen = _gateway(
+        [
+            _insurance("2024-09-01", "2027-08-31"),
+            {
+                "issue_date": {"value": "2024-09-01", "confidence": 0.9},
+                "expiry_date": {"value": "2027-08-31", "confidence": 0.9},
+            },
+        ]
+    )
+    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    assert len(seen) == 2
+    assert sorted(result.output.low_confidence_fields()) == ["expiry_date", "issue_date"]
+
+
+def test_if_the_second_look_fails_the_first_answer_stands() -> None:
+    gw, seen = _gateway([_insurance("2024-09-01", "2027-08-31"), 401])
+    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    assert len(seen) == 2
+    assert sorted(result.output.low_confidence_fields()) == ["expiry_date", "issue_date"]
+    assert result.run.tokens_in == 1000
+
+
+def test_dates_that_fit_need_no_second_look() -> None:
+    gw, seen = _gateway([_insurance("2026-09-01", "2027-08-31")])
+    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    assert len(seen) == 1 and result.output.low_confidence_fields() == []

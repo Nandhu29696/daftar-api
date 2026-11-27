@@ -175,7 +175,8 @@ def main_reader(args, cases: list[dict]) -> dict[str, float]:
 
     gateway = ModelGateway()
     totals: dict[str, list[float]] = {}
-    report = []
+    report: list[dict] = []
+    skipped: list[str] = []
     for case in cases:
         inp = case["input"]
         if not inp["documents"] or not inp["consents"]["server_processing"]:
@@ -190,6 +191,14 @@ def main_reader(args, cases: list[dict]) -> dict[str, float]:
                 time.sleep(60)
                 got = predict_reader(case, args.cases.parent, gateway, args.pause)
             scores = score_reader(case, got)
+        except GatewayError:
+            # Still no answer: the provider's quota, not the reader. Leave the case out of the
+            # scores and list it, so a re-run with --only can finish it later.
+            print(f"{case['_file']}: SKIPPED, no model answered")
+            skipped.append(case["_file"])
+            report.append({"case": case["_file"], "skipped": True})
+            _save(args.report, report)
+            continue
         except Exception as err:  # noqa: BLE001  (one failing case is reported, not fatal)
             scores = {
                 "reader_field_accuracy": 0.0,
@@ -203,12 +212,18 @@ def main_reader(args, cases: list[dict]) -> dict[str, float]:
         for miss in misses:
             print(f"    {miss}")
         report.append({"case": case["_file"], **scores, "misses": misses})
+        _save(args.report, report)  # after every case, so a stopped run keeps its results
         for key, value in scores.items():
             if value is not None:
                 totals.setdefault(key, []).append(value)
-    if args.report:
-        args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if skipped:
+        print(f"{len(skipped)} case(s) skipped, re-run them with: --only {','.join(skipped)}")
     return {key: sum(vals) / len(vals) for key, vals in totals.items()}
+
+
+def _save(path: Path | None, report: list[dict]) -> None:
+    if path:
+        path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def main() -> int:
@@ -218,10 +233,17 @@ def main() -> int:
     ap.add_argument("--agent", choices=["pipeline", "reader"], default="pipeline")
     ap.add_argument("--pause", type=float, default=2.0, help="seconds between model calls")
     ap.add_argument("--report", type=Path, help="write per-case results as JSON")
+    ap.add_argument(
+        "--only", help="comma-separated case numbers or file names to run, e.g. 006,021"
+    )
     args = ap.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8")  # Arabic values on a Windows console
+    # Arabic values on a Windows console; a line per case as it finishes, even into a log file.
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 
     cases = load_cases(args.cases)
+    if args.only:
+        wanted = [w.strip() for w in args.only.split(",") if w.strip()]
+        cases = [c for c in cases if any(c["_file"].startswith(w) for w in wanted)]
     if args.agent == "reader":
         result = main_reader(args, cases)
         print(json.dumps(result, indent=2))
