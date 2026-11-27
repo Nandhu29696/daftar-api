@@ -354,8 +354,9 @@ def plan_for_user(
                 )
         conn.execute(
             """insert into public.agent_runs
-                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome)
-               values (%s, 'planner', %s, %s, %s, %s, %s, %s)""",
+                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome,
+                  trace_id)
+               values (%s, 'planner', %s, %s, %s, %s, %s, %s, %s)""",
             [
                 user_id,
                 run.model if run else None,
@@ -364,6 +365,7 @@ def plan_for_user(
                 run.cost_aed if run else 0,
                 run.latency_ms if run else None,
                 run.outcome if run else ("error" if plan.steps else "ok"),
+                run.trace_id if run else None,
             ],
         )
     return PlanResult(

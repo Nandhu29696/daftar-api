@@ -25,6 +25,9 @@ from fastapi.testclient import TestClient
 # Tests never call a second model provider, whatever the developer's .env says. Set before
 # app.config is imported; environment variables win over .env.
 os.environ["FALLBACK_PROVIDER"] = ""
+# ...and never send traces to Langfuse (D-037).
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
 
 from app.config import settings  # noqa: E402
 

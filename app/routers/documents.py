@@ -232,8 +232,9 @@ def _log_run(user: User, run: GatewayResult | None, outcome: str) -> None:
     with as_service("agent:reader") as conn:
         conn.execute(
             """insert into public.agent_runs
-                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome)
-               values (%s, 'reader', %s, %s, %s, %s, %s, %s)""",
+                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome,
+                  trace_id)
+               values (%s, 'reader', %s, %s, %s, %s, %s, %s, %s)""",
             [
                 user.id,
                 run.model if run else None,
@@ -242,6 +243,7 @@ def _log_run(user: User, run: GatewayResult | None, outcome: str) -> None:
                 run.cost_aed if run else 0,
                 run.latency_ms if run else None,
                 outcome,
+                run.trace_id if run else None,
             ],
         )
 
