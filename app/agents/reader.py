@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps, ImageStat
 from pydantic import BaseModel, ValidationError
 
 from app.agents.schemas import DATE_FIELDS, REQUIRED_FIELDS, DocType, FieldReading, ReaderOutput
@@ -54,6 +54,18 @@ Do not change a date to make them fit; read what is printed. If you cannot tell,
 Reply with only this JSON object:
 {{"issue_date": {{"value": "YYYY-MM-DD or null", "confidence": 0.0, "unreadable_reason": null}},
  "expiry_date": {{"value": "YYYY-MM-DD or null", "confidence": 0.0, "unreadable_reason": null}}}}"""
+
+# Photo quality, checked in code (measured on the eval photos: normal ones have sharpness 400+
+# and under 1% blown-out pixels; the blurred one 56, the glare one 6%, the tiny one 208 px).
+MIN_SIDE_PX = 400
+QUALITY_SIDE_PX = 1000
+MIN_SHARPNESS = 150.0
+GLARE_LEVEL = 253  # pixel value counted as blown out
+GLARE_SHARE = 0.03  # of the photo
+PAPER_SHARE = 0.5  # more than this blown out: a white scan, not a reflection
+TOO_SMALL = "photo too small to read reliably"
+BLURRED = "photo is blurred"
+GLARE = "glare on the photo"
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 _ISO = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
@@ -93,6 +105,44 @@ def prepare_image(data: bytes, mime: str) -> bytes:
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=90)  # a fresh JPEG carries no EXIF
     return out.getvalue()
+
+
+def photo_issues(jpeg: bytes) -> list[str]:
+    """Problems with the photo itself that a model reading it may not admit to.
+
+    - too small: a phone photo of a card is well over 400 px on its short side;
+    - blurred: little fine detail (variance of the Laplacian) once the photo is ~1000 px wide;
+    - glare: a reflection blows a patch out to pure white while the paper stays below that.
+      A scan whose whole page is pure white is not glare, so the paper level is checked first.
+    """
+    image = Image.open(io.BytesIO(jpeg)).convert("L")
+    issues: list[str] = []
+    if min(image.size) < MIN_SIDE_PX:
+        issues.append(TOO_SMALL)
+    probe = image.copy()
+    probe.thumbnail((QUALITY_SIDE_PX, QUALITY_SIDE_PX))
+    edges = probe.filter(ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], 1, 128))
+    if ImageStat.Stat(edges).var[0] < MIN_SHARPNESS:
+        issues.append(BLURRED)
+    histogram = probe.histogram()
+    pixels = sum(histogram)
+    blown = sum(histogram[GLARE_LEVEL:]) / pixels
+    paper_clipped = sum(histogram[GLARE_LEVEL:]) >= PAPER_SHARE * pixels
+    if blown >= GLARE_SHARE and not paper_clipped:
+        issues.append(GLARE)
+    return issues
+
+
+def apply_photo_issues(output: ReaderOutput, issues: list[str]) -> ReaderOutput:
+    """A poor photo never gives a confirmed expiry date: the user checks it. Glare can hide
+    any digit, so it also asks for a new photo."""
+    fields = dict(output.fields)
+    expiry = fields.get("expiry_date")
+    if expiry is not None and expiry.value:
+        fields["expiry_date"] = _doubt(expiry, "; ".join(issues))
+    return output.model_copy(
+        update={"fields": fields, "retake_needed": output.retake_needed or GLARE in issues}
+    )
 
 
 def to_iso_date(value: str | None) -> date | None:
@@ -199,6 +249,20 @@ def read_document(gateway: ModelGateway, data: bytes, mime: str, today: date) ->
         },
     ]
     output, run = gateway.chat_json("reader", messages, ReaderOutput)
+    result = _read_dates_again_if_needed(gateway, messages, output, run, today)
+    issues = [] if mime == "application/pdf" else photo_issues(jpeg)
+    if issues:
+        result.output = apply_photo_issues(result.output, issues)
+    return result
+
+
+def _read_dates_again_if_needed(
+    gateway: ModelGateway,
+    messages: list[dict],
+    output: ReaderOutput,
+    run: GatewayResult,
+    today: date,
+) -> ReadResult:
     checked = check(output, today)
     conflict = next(
         (

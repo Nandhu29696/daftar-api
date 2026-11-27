@@ -5,12 +5,24 @@ from __future__ import annotations
 import io
 import json
 from datetime import date
+from pathlib import Path
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
-from app.agents.reader import UnreadableFile, check, prepare_image, read_document, to_iso_date
+from app.agents.reader import (
+    BLURRED,
+    GLARE,
+    TOO_SMALL,
+    UnreadableFile,
+    apply_photo_issues,
+    check,
+    photo_issues,
+    prepare_image,
+    read_document,
+    to_iso_date,
+)
 from app.agents.schemas import DocType, FieldReading, ReaderOutput
 from app.gateway import ModelGateway, Provider
 
@@ -173,7 +185,7 @@ def test_read_document_sends_the_photo_and_returns_checked_output() -> None:
 
     provider = Provider("test", "http://model.test/v1", "", "vision-test", "text-test")
     gw = ModelGateway([provider], transport=httpx.MockTransport(handler), backoff_seconds=0)
-    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    result = read_document(gw, _document_photo(), "image/jpeg", TODAY)
 
     sent = seen[0]
     assert sent["model"] == "vision-test" and sent["temperature"] == 0
@@ -253,7 +265,7 @@ def test_a_misread_year_gets_a_second_look_and_is_corrected() -> None:
             },
         ]
     )
-    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    result = read_document(gw, _document_photo(), "image/jpeg", TODAY)
 
     assert len(seen) == 2
     second = seen[1]["messages"]
@@ -275,14 +287,14 @@ def test_the_same_misread_twice_is_still_asked_about() -> None:
             },
         ]
     )
-    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    result = read_document(gw, _document_photo(), "image/jpeg", TODAY)
     assert len(seen) == 2
     assert sorted(result.output.low_confidence_fields()) == ["expiry_date", "issue_date"]
 
 
 def test_if_the_second_look_fails_the_first_answer_stands() -> None:
     gw, seen = _gateway([_insurance("2024-09-01", "2027-08-31"), 401])
-    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    result = read_document(gw, _document_photo(), "image/jpeg", TODAY)
     assert len(seen) == 2
     assert sorted(result.output.low_confidence_fields()) == ["expiry_date", "issue_date"]
     assert result.run.tokens_in == 1000
@@ -290,5 +302,72 @@ def test_if_the_second_look_fails_the_first_answer_stands() -> None:
 
 def test_dates_that_fit_need_no_second_look() -> None:
     gw, seen = _gateway([_insurance("2026-09-01", "2027-08-31")])
-    result = read_document(gw, _jpeg_with_rotation(800, 600), "image/jpeg", TODAY)
+    result = read_document(gw, _document_photo(), "image/jpeg", TODAY)
     assert len(seen) == 1 and result.output.low_confidence_fields() == []
+
+
+# --- Photo quality, checked in code ---------------------------------------------------------------
+
+FIXTURES = Path(__file__).parent.parent / "eval" / "fixtures" / "img"
+
+
+def _document_photo(size=(1160, 790), paper=236, page=None) -> bytes:
+    """A card-like photo: light paper with rows of dark text."""
+    image = page or Image.new("L", size, paper)
+    draw = ImageDraw.Draw(image)
+    for y in range(40, size[1] - 40, 36):
+        for x in range(40, size[0] - 120, 90):
+            draw.text((x, y), "AB 12/03", fill=20)
+    buf = io.BytesIO()
+    image.convert("RGB").save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def test_a_clear_photo_has_no_issues() -> None:
+    assert photo_issues(_document_photo()) == []
+
+
+def test_blur_glare_and_tiny_photos_are_spotted() -> None:
+    sharp = Image.open(io.BytesIO(_document_photo()))
+    blurred = io.BytesIO()
+    sharp.filter(ImageFilter.GaussianBlur(4)).save(blurred, format="JPEG")
+    assert BLURRED in photo_issues(blurred.getvalue())
+
+    glare = sharp.convert("L")
+    ImageDraw.Draw(glare).ellipse((700, 450, 1000, 700), fill=255)
+    assert photo_issues(_document_photo(page=glare)) == [GLARE]
+
+    tiny = io.BytesIO()
+    sharp.resize((208, 142)).save(tiny, format="JPEG")
+    assert TOO_SMALL in photo_issues(tiny.getvalue())
+
+
+def test_a_pure_white_scan_is_not_glare() -> None:
+    assert GLARE not in photo_issues(_document_photo(paper=255))
+
+
+@pytest.mark.parametrize(
+    ("photo", "issue"),
+    [
+        ("a_eid.jpg", None),
+        ("o_visa.jpg", None),
+        ("a_ten.jpg", None),
+        ("a_eid_glare.jpg", GLARE),
+        ("o_visa_blur.jpg", BLURRED),
+        ("s_eid_tiny.jpg", TOO_SMALL),
+    ],
+)
+def test_eval_photos(photo, issue) -> None:
+    jpeg = prepare_image((FIXTURES / photo).read_bytes(), "image/jpeg")
+    issues = photo_issues(jpeg)
+    assert (issue in issues) if issue else issues == []
+
+
+def test_a_poor_photo_means_the_user_checks_the_expiry() -> None:
+    out = output("emirates_id", issue_date="2024-01-01", expiry_date="2029-01-01")
+    blurred = apply_photo_issues(out, [BLURRED])
+    assert blurred.fields["expiry_date"].value == "2029-01-01"  # kept, but to be confirmed
+    assert blurred.fields["expiry_date"].confidence < 0.8
+    assert blurred.fields["issue_date"].confidence == 0.95  # only the expiry drives the plan
+    assert not blurred.retake_needed
+    assert apply_photo_issues(out, [GLARE]).retake_needed  # glare can hide any digit
