@@ -38,6 +38,14 @@ class PersonCreate(BaseModel):
     relation: Relation
 
 
+class Match(BaseModel):
+    """D-053: how a new document relates to one already saved for the same person."""
+
+    kind: Literal["duplicate", "replaced", "older", "conflict"]
+    other_ids: list[UUID] = Field(description="The saved document(s) it was matched with")
+    message: str
+
+
 class Document(BaseModel):
     id: UUID
     person_id: UUID
@@ -52,6 +60,9 @@ class Document(BaseModel):
         default_factory=list, description="Dates the user must confirm (read below 80%)"
     )
     created_at: datetime
+    match: Match | None = Field(
+        default=None, description="Set when this document repeats, renews or disagrees with one"
+    )
 
 
 class DocumentCreate(BaseModel):
