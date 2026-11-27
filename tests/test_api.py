@@ -278,6 +278,34 @@ def test_missing_expiry_date_is_never_guessed(new_user) -> None:
     assert doc["needs_confirming"] == ["expiry_date"]
 
 
+def test_other_document_with_no_expiry_can_be_confirmed(new_user) -> None:
+    """D-052: a library card may have no expiry. The user says so; it never enters the plan."""
+    user = new_user()
+    body = {"person_id": self_person(user), "type": "other", "fields": {"title": "Library card"}}
+    doc = user.post("/documents", json=body).json()
+
+    assert user.post(f"/documents/{doc['id']}/confirm", json={}).status_code == 422
+    saved = user.post(f"/documents/{doc['id']}/confirm", json={"no_expiry": True})
+    assert saved.status_code == 200
+    assert saved.json()["status"] == "confirmed"
+    assert saved.json()["expiry_date"] is None
+    assert saved.json()["needs_confirming"] == []
+
+
+def test_only_other_documents_may_have_no_expiry(new_user) -> None:
+    user = new_user()
+    body = {
+        **EID,
+        "person_id": self_person(user),
+        "confidence": {"issue_date": 0.97, "expiry_date": 0.6},
+    }
+    doc = user.post("/documents", json=body).json()
+    response = user.post(f"/documents/{doc['id']}/confirm", json={"no_expiry": True})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "expiry_needed"
+    assert user.get("/documents").json()[0]["status"] == "needs_confirmation"
+
+
 def test_users_cannot_see_or_change_each_others_documents(new_user) -> None:
     alice, badr = new_user(), new_user()
     doc = alice.post("/documents", json={**EID, "person_id": self_person(alice)}).json()
