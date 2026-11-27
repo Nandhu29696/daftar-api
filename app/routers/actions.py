@@ -1,7 +1,8 @@
-"""Doing approved actions (D-036). Approve and reject live in plans.py."""
+"""Doing and editing actions (D-036, D-041). Approve and reject live in plans.py."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.agents.doer import ics_for, mark_done
+from app.agents.watcher import today_in_dubai
 from app.auth import User
 from app.db import as_user
 from app.models import Action
@@ -48,6 +50,83 @@ def action_done(action_id: UUID, user: User) -> dict:
     if row["status"] != "approved":
         raise _needs_approval(row)
     mark_done(str(action_id))
+    return _own_action(user, action_id)
+
+
+class ActionEdit(BaseModel):
+    """What the user may change before approving (D-041). Unset fields stay as they are."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    date: dt.date | None = None
+    subject: str | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    items: list[str] | None = Field(default=None, max_length=20)
+
+
+_EDITABLE = {
+    "calendar_event": {"title", "date"},
+    "reminder": {"title", "date"},
+    "checklist": {"title", "items"},
+    "draft_message": {"title", "subject", "body"},
+}
+
+
+@router.patch("/actions/{action_id}", response_model=Action)
+def edit_action(action_id: UUID, body: ActionEdit, user: User) -> dict:
+    """Changes a proposed action before the user approves it. Kinds limit what can change."""
+    row = _own_action(user, action_id)
+    if row["status"] != "proposed":
+        raise HTTPException(
+            409,
+            {
+                "code": "already_decided",
+                "message": "Only an action you haven't decided can be edited.",
+            },
+        )
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    allowed = _EDITABLE.get(row["kind"], {"title"})
+    if extra := sorted(set(changes) - allowed):
+        raise HTTPException(
+            422,
+            {"code": "not_editable", "message": f"This action can't change: {', '.join(extra)}."},
+        )
+    payload = dict(row["payload"])
+    if "date" in changes:
+        today = today_in_dubai()
+        due = dt.date.fromisoformat(payload["due_date"]) if payload.get("due_date") else None
+        latest = max(due, today) if due else None
+        if changes["date"] < today or (latest and changes["date"] > latest):
+            raise HTTPException(
+                422,
+                {
+                    "code": "date_out_of_range",
+                    "message": "Pick a date from today up to the expiry date"
+                    + (f" ({due.day} {due:%b %Y})." if due else "."),
+                },
+            )
+        payload["date"] = changes["date"].isoformat()
+    if "items" in changes:
+        items = [i.strip()[:200] for i in changes["items"] if i.strip()]
+        if not items:
+            raise HTTPException(
+                422, {"code": "empty_checklist", "message": "Keep at least one item."}
+            )
+        payload["items"] = items
+        payload.pop("checked", None)
+    for key in ("subject", "body"):
+        if key in changes:
+            payload[key] = changes[key].strip()
+    payload["edited"] = True
+    with as_user(user) as conn:
+        conn.execute(
+            """update public.actions set title = %s, payload = %s
+               where id = %s and status = 'proposed'""",
+            [
+                changes.get("title", row["title"]).strip(),
+                json.dumps(payload, ensure_ascii=False),
+                action_id,
+            ],
+        )
     return _own_action(user, action_id)
 
 
