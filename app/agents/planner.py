@@ -209,8 +209,27 @@ def build_actions(plan: Plan, words: PlannerOutput) -> list[dict[str, Any]]:
 
 
 def _action_key(a: dict[str, Any]) -> tuple:
+    """One action of each kind per renewal, so kind + document + due date identifies it across
+    plans, even after the user edited its date (D-041)."""
     p = a["payload"]
-    return (a["kind"], p.get("document_id"), p.get("due_date"), p.get("date"))
+    return (a["kind"], p.get("document_id"), p.get("due_date"))
+
+
+EDITABLE = ("date", "subject", "body", "items")
+
+
+def carry_over(new: dict[str, Any], prev: dict[str, Any] | None) -> dict[str, Any]:
+    """The user's edits (D-041) survive a replan of the same renewal."""
+    if not prev or not prev["payload"].get("edited"):
+        return new
+    payload = dict(new["payload"])
+    for key in EDITABLE:
+        if key in prev["payload"]:
+            payload[key] = prev["payload"][key]
+    if payload.get("date") and payload["date"] > payload["due_date"]:
+        payload["date"] = new["payload"].get("date")  # an edit can't outlive the expiry
+    payload["edited"] = True
+    return {**new, "title": prev["title"], "payload": payload}
 
 
 # --- Database ------------------------------------------------------------------------------
@@ -245,7 +264,8 @@ def _active(conn, user_id: str) -> tuple[dict | None, list[dict]]:
     if not plan:
         return None, []
     actions = conn.execute(
-        """select kind::text, title, payload, status::text, approved_at, rejected_at
+        """select kind::text, title, payload, status::text, approved_at, rejected_at,
+                  executed_at
            from public.actions where plan_id = %s""",
         [plan["id"]],
     ).fetchall()
@@ -292,10 +312,8 @@ def plan_for_user(
     if words.questions:
         summary += "\n\n" + "\n".join(f"• {q}" for q in words.questions)
 
-    # Keep the user's decisions on actions that are unchanged.
-    decided = {
-        _action_key(a): a for a in old_actions if a["status"] in ("approved", "rejected", "done")
-    }
+    # Keep the user's decisions and edits on actions that are unchanged.
+    previous = {_action_key(a): a for a in old_actions}
     with as_service("agent:planner") as conn:
         if old_plan is not None:
             conn.execute(
@@ -309,16 +327,17 @@ def plan_for_user(
                 [user_id, summary],
             ).fetchone()["id"]
             for n, a in enumerate(actions, start=1):
-                prev = decided.get(_action_key(a))
-                status = prev["status"] if prev and prev["status"] != "done" else "proposed"
+                prev = previous.get(_action_key(a))
+                a = carry_over(a, prev)
+                status = prev["status"] if prev and prev["status"] != "failed" else "proposed"
                 conn.execute(
                     """insert into public.actions
                          (plan_id, deadline_id, step_order, kind, title, payload, status,
-                          approved_at, rejected_at)
+                          approved_at, rejected_at, executed_at)
                        values (%s,
                                (select id from public.deadlines
                                 where document_id = %s and due_date = %s),
-                               %s, %s, %s, %s, %s, %s, %s)""",
+                               %s, %s, %s, %s, %s, %s, %s, %s)""",
                     [
                         plan_id,
                         a["payload"]["document_id"],
@@ -328,8 +347,9 @@ def plan_for_user(
                         a["title"],
                         json.dumps(a["payload"], ensure_ascii=False),
                         status,
-                        prev["approved_at"] if status == "approved" else None,
+                        prev["approved_at"] if status in ("approved", "done") else None,
                         prev["rejected_at"] if status == "rejected" else None,
+                        prev["executed_at"] if status == "done" else None,
                     ],
                 )
         conn.execute(
