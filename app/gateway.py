@@ -103,6 +103,8 @@ def providers_from(cfg: Settings) -> list[Provider]:
                 or (cfg.groq_api_key if cfg.fallback_provider == "groq" else ""),
                 reader_model=cfg.fallback_reader_model or cfg.reader_model,
                 planner_model=cfg.fallback_planner_model or cfg.planner_model,
+                price_in_usd=cfg.fallback_price_in_usd,
+                price_out_usd=cfg.fallback_price_out_usd,
             )
         )
     return found
@@ -166,8 +168,10 @@ class ModelGateway:
                             "latency_ms": int((time.monotonic() - started) * 1000),
                         }
                     )
-                    if not failure.retryable:
-                        break  # retrying cannot fix it: go to the next provider
+                    if not failure.retryable or failure.retry_after > MAX_WAIT_SECONDS:
+                        # Retrying cannot fix it, or the provider asks for a long wait (a daily
+                        # token limit says minutes): go to the next provider now.
+                        break
                     if attempt == 1:
                         # Rate limits say how long to wait; never wait long on a user's request.
                         time.sleep(min(max(self._backoff, failure.retry_after), MAX_WAIT_SECONDS))
