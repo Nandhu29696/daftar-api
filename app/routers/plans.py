@@ -5,7 +5,10 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
+from app.agents.planner import plan_for_user
+from app.agents.watcher import today_in_dubai
 from app.auth import User
 from app.db import as_user
 from app.models import Action, Plan
@@ -29,6 +32,16 @@ def current_plan(user: User) -> dict | None:
             [plan["id"]],
         ).fetchall()
     return plan
+
+
+@router.post("/plan/refresh", response_model=Plan | None)
+async def refresh_plan(user: User) -> dict | None:
+    """Plans again now (after the user adds or confirms a document). Cheap when nothing
+    changed: the model is only asked when the plan's documents or dates differ."""
+    with as_user(user):  # sign-in level check (D-044) before the service-role work
+        pass
+    await run_in_threadpool(plan_for_user, user.id, today_in_dubai())
+    return current_plan(user)
 
 
 def _decide(action_id: UUID, user: User, set_sql: str) -> dict:

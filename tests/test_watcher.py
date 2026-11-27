@@ -112,20 +112,20 @@ def test_run_syncs_deadlines_and_reminds_once_per_milestone(new_user, db_url) ->
     passport = add_document(user, "passport", date(2030, 5, 1))  # far off
     fcm = FakeFcm()
 
-    before = watcher.run_once(WINDOW - timedelta(1), fcm=fcm, user_ids=[user.id])
+    before = watcher.run_once(WINDOW - timedelta(1), fcm=fcm, user_ids=[user.id], plan=False)
     assert before.users_notified == 0
     assert deadlines(db_url, visa) == [(DUE, WINDOW, "upcoming", False)]
     assert deadlines(db_url, passport)[0][2] == "upcoming"
 
-    opens = watcher.run_once(WINDOW, fcm=fcm, user_ids=[user.id])
+    opens = watcher.run_once(WINDOW, fcm=fcm, user_ids=[user.id], plan=False)
     assert opens.users_notified == 1
     assert opens.needs_plan == [user.id]
     assert deadlines(db_url, visa) == [(DUE, WINDOW, "in_window", True)]
     assert fcm.sent[-1][1].body.startswith("Your residence visa expires on 15 Jan.")
 
-    again = watcher.run_once(WINDOW + timedelta(1), fcm=fcm, user_ids=[user.id])
+    again = watcher.run_once(WINDOW + timedelta(1), fcm=fcm, user_ids=[user.id], plan=False)
     assert again.users_notified == 0  # same milestone: quiet
-    week = watcher.run_once(DUE - timedelta(7), fcm=fcm, user_ids=[user.id])
+    week = watcher.run_once(DUE - timedelta(7), fcm=fcm, user_ids=[user.id], plan=False)
     assert week.users_notified == 1
     assert len(fcm.sent) == 2
 
@@ -133,17 +133,17 @@ def test_run_syncs_deadlines_and_reminds_once_per_milestone(new_user, db_url) ->
 def test_new_expiry_replaces_the_deadline_and_done_stays_done(new_user, db_url) -> None:
     user = new_user()
     visa = add_document(user, "residence_visa", DUE)
-    watcher.run_once(WINDOW, fcm=FakeFcm(), user_ids=[user.id])
+    watcher.run_once(WINDOW, fcm=FakeFcm(), user_ids=[user.id], plan=False)
 
     renewed = DUE + timedelta(730)
     with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute("update public.documents set expiry_date = %s where id = %s", [renewed, visa])
-    watcher.run_once(WINDOW, fcm=FakeFcm(), user_ids=[user.id])
+    watcher.run_once(WINDOW, fcm=FakeFcm(), user_ids=[user.id], plan=False)
     assert [r[0] for r in deadlines(db_url, visa)] == [renewed]
 
     with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute("update public.deadlines set status = 'done' where document_id = %s", [visa])
-    watcher.run_once(renewed, fcm=FakeFcm(), user_ids=[user.id])
+    watcher.run_once(renewed, fcm=FakeFcm(), user_ids=[user.id], plan=False)
     assert deadlines(db_url, visa)[0][2] == "done"
 
 
@@ -156,6 +156,6 @@ def test_without_push_deadlines_still_update(new_user, db_url, monkeypatch) -> N
     monkeypatch.setattr(watcher, "get_fcm", not_configured)
     user = new_user()
     visa = add_document(user, "residence_visa", DUE)
-    r = watcher.run_once(WINDOW, user_ids=[user.id])
+    r = watcher.run_once(WINDOW, user_ids=[user.id], plan=False)
     assert r.push_skipped
     assert deadlines(db_url, visa) == [(DUE, WINDOW, "in_window", False)]
