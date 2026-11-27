@@ -174,8 +174,25 @@ def save_document(body: DocumentCreate, user: User) -> dict:
 
 @router.post("/documents/{document_id}/confirm", response_model=Document)
 def confirm_document(document_id: UUID, body: DocumentConfirm, user: User) -> dict:
-    """The user checked the dates (Agent Card step 3). Their values replace what was read."""
+    """The user checked the dates (Agent Card step 3). Their values replace what was read.
+    A document of an unknown type may have no expiry at all (D-052); every other needs one."""
+    if body.expiry_date is None and not body.no_expiry:
+        raise HTTPException(
+            422, {"code": "expiry_needed", "message": "Enter the expiry date on the document."}
+        )
     with as_user(user) as conn:
+        if body.expiry_date is None:
+            kind = conn.execute(
+                "select type::text as type from public.documents where id = %s", [document_id]
+            ).fetchone()
+            if kind and kind["type"] != "other":
+                raise HTTPException(
+                    422,
+                    {
+                        "code": "expiry_needed",
+                        "message": "This document has an expiry date. Enter the date on it.",
+                    },
+                )
         row = conn.execute(
             f"""update public.documents
                 set expiry_date = %s,

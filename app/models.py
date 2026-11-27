@@ -88,7 +88,9 @@ class ReadResult(BaseModel):
 
 class DocumentConfirm(BaseModel):
     issue_date: date | None = None
-    expiry_date: date
+    expiry_date: date | None = None
+    # D-052: only for type "other": the user says the document has no expiry date at all.
+    no_expiry: bool = False
 
 
 class Action(BaseModel):
