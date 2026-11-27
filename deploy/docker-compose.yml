@@ -19,6 +19,18 @@ services:
       timeout: 5s
       retries: 3
 
+  # Watcher (D-050): the daily deadline check and renewal reminders, 06:00 Dubai time.
+  # Same image and settings as the API; no ports.
+  watcher:
+    build: ./api
+    restart: unless-stopped
+    command: ["python", "-m", "app.agents.watcher", "--daily", "06:00"]
+    environment:
+      DAFTAR_ENV: ${DAFTAR_ENV:-uat}
+    volumes:
+      - ./secrets/api.env:/srv/.env.${DAFTAR_ENV:-uat}:ro
+      - ./secrets/firebase-service-account.json:/srv/secrets/firebase-service-account.json:ro
+
   caddy:
     image: caddy:2.8
     restart: unless-stopped

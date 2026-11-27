@@ -40,6 +40,8 @@ extend = "ruff.toml"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Short tracebacks: long ones print fixture values, and db_url holds the database password.
+addopts = "--tb=short"
 
 [tool.setuptools.packages.find]
 # Only the API package; eval/, supabase/, deploy/ and secrets/ are not Python packages to ship.

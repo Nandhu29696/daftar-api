@@ -58,6 +58,8 @@ cd /opt/daftar
 sudo docker compose ps                  # status
 sudo docker compose logs -f api         # API logs
 sudo docker compose restart api         # restart after editing secrets/api.env
+sudo docker compose logs -f watcher     # daily deadline check (06:00 Dubai)
+sudo docker compose exec watcher python -m app.agents.watcher   # run the check now
 ```
 
 ## Cost
