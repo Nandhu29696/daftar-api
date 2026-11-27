@@ -64,6 +64,7 @@ class RunResult:
     messages: dict[str, Message] = field(default_factory=dict)  # user_id -> what was sent
     needs_plan: list[str] = field(default_factory=list)  # for the Planner (D-035)
     push_skipped: bool = False
+    reminders_sent: int = 0  # approved reminder actions delivered (D-036)
 
 
 def today_in_dubai() -> date:
@@ -224,6 +225,19 @@ def run_once(
             log.warning("Push not configured: deadlines updated, no reminders sent")
             result.push_skipped = True
             return result
+
+    # Approved reminders whose day has come (D-036): send, then the Doer marks them done.
+    from app.agents.doer import due_reminders, mark_done
+
+    for r in due_reminders(today, user_ids):
+        counts = notify_user(
+            r["user_id"],
+            Message(title="Reminder", body=r["title"], data={"screen": "plan"}),
+            fcm,
+        )
+        if not counts["failed"]:
+            mark_done(r["id"])
+            result.reminders_sent += 1
 
     for user_id, items in by_user.items():
         if not any(reminder_due(d, today) for d in items):
