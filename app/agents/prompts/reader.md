@@ -42,7 +42,10 @@ A tenancy contract's issue_date is its start date and its expiry_date is its end
    15 January 2027). If a date is printed only in the Hijri calendar, return it unchanged in
    `value` with confidence at most 0.5, so that the user is asked to confirm it.
 3. **Arabic and English.** When a field is printed in both, read both. If they disagree,
-   return the English value and lower the confidence below 0.8. Keep Arabic names in Arabic script.
+   return the English value and lower the confidence below 0.8. Keep Arabic names in Arabic script,
+   and copy every letter: do not drop, merge or add letters (محمد is never محد or محمدد).
+   Arabic-Indic digits map ٠=0 ١=1 ٢=2 ٣=3 ٤=4 ٥=5 ٦=6 ٧=7 ٨=8 ٩=9; read each digit on its own
+   (٤ and ٦, ٢ and ٣ look alike) and return dates in Western digits.
 4. **Confidence** is your honest probability that `value` is exactly right. Use 0.95 or more only
    when the characters are sharp and unambiguous. Below 0.8, the user will be asked to confirm.
 5. **Unknown documents.** If the document is not one of the listed types, use `other`, fill `title`

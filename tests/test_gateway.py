@@ -137,8 +137,11 @@ def test_settings_build_ollama_and_openrouter_urls() -> None:
         model_gateway_url="http://192.168.1.20:11434/",
         fallback_provider="openrouter",
         fallback_api_key="k",
+        fallback_price_in_usd=0.06,
+        fallback_price_out_usd=1.96,
     )
     primary, fallback = providers_from(cfg)
+    assert (fallback.price_in_usd, fallback.price_out_usd) == (0.06, 1.96)  # cost is logged
     assert primary.base_url == "http://192.168.1.20:11434/v1"
     assert fallback.base_url == "https://openrouter.ai/api/v1"
     assert fallback.reader_model == cfg.reader_model  # falls back to the same model names
@@ -176,8 +179,21 @@ def test_rate_limit_waits_as_told_but_not_too_long(monkeypatch) -> None:
     limited = {"retry-after": "7"}
     gw, _ = gateway(lambda req, n: httpx.Response(429, headers=limited) if n == 1 else ok("hi"))
     assert gw.chat("reader", []).text == "hi"
-    gw, _ = gateway(
-        lambda req, n: httpx.Response(429, headers={"retry-after": "600"}) if n == 1 else ok("hi")
+    assert waits == [7.0]
+
+
+def test_a_long_rate_limit_goes_straight_to_the_fallback(monkeypatch) -> None:
+    """A daily token limit says 'try again in 10 minutes': don't wait, use the other provider."""
+    waits: list[float] = []
+    monkeypatch.setattr("app.gateway.time.sleep", waits.append)
+    daily = {"retry-after": "629"}
+    gw, seen = gateway(
+        lambda req, n: (
+            httpx.Response(429, headers=daily)
+            if "ollama.test" in str(req.url)
+            else ok("from fallback")
+        )
     )
-    gw.chat("reader", [])
-    assert waits == [7.0, 20.0]
+    result = gw.chat("reader", [])
+    assert result.provider == "openrouter (fallback)" and waits == []
+    assert len(seen) == 2  # one refusal, then the fallback; no retry on the limited provider

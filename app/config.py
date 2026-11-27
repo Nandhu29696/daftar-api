@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     fallback_api_key: str = ""
     fallback_reader_model: str = ""
     fallback_planner_model: str = ""
+    fallback_price_in_usd: float = 0.0  # USD per million tokens, like MODEL_PRICE_*_USD
+    fallback_price_out_usd: float = 0.0
     model_timeout_seconds: float = 90.0
     # USD per million tokens, for agent_runs.cost_aed. 0 for your own Ollama server.
     model_price_in_usd: float = 0.0
