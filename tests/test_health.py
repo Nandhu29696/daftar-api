@@ -32,3 +32,11 @@ def test_tokens_issued_a_few_seconds_ahead_are_accepted(monkeypatch) -> None:
         algorithm="HS256",
     )
     assert decode_token(token)["sub"] == "u"
+
+
+def test_supabase_url_from_the_rest_endpoint_is_fixed() -> None:
+    from app.config import Settings
+
+    base = "https://yczqqqyypyictlvdncgv.supabase.co"
+    for pasted in (base, base + "/", base + "/rest/v1/", base + "/rest/v1", base + "/auth/v1"):
+        assert Settings(supabase_url=pasted).supabase_url == base
