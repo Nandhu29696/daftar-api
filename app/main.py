@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import errors
 from app.config import settings
 from app.db import close_pool, open_pool
-from app.routers import devices, documents, me, people, plans
+from app.routers import actions, devices, documents, me, people, plans
 
 
 @asynccontextmanager
@@ -31,7 +31,14 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
-for router in (me.router, people.router, documents.router, plans.router, devices.router):
+for router in (
+    me.router,
+    people.router,
+    documents.router,
+    plans.router,
+    actions.router,
+    devices.router,
+):
     app.include_router(router)
 
 
