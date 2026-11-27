@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from app.config import settings
 from app.db import as_service
 from app.push import FcmClient, Message, PushNotConfigured, get_fcm, notify_user
 
@@ -283,6 +284,13 @@ def main() -> None:
         if args.daily:
             time.sleep(_seconds_until(args.daily))
         try:
+            if settings.judge_email and settings.judge_password:
+                from app.judge import reset_judge
+
+                try:
+                    reset_judge()  # each day starts with clean sample data (D-049)
+                except Exception:
+                    log.exception("judge reset failed")
             r = run_once()
             log.info(
                 "deadlines=%d notified=%d needs_plan=%d push_skipped=%s",

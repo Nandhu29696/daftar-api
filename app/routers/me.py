@@ -60,6 +60,18 @@ def delete_me(user: User) -> Response:
 
     Files go first: if they can't be removed, nothing else is, and the user can try again.
     """
+    with as_user(user) as conn:
+        judge = conn.execute(
+            "select is_judge_account from public.users where id = %s", [user.id]
+        ).fetchone()
+    if judge and judge["is_judge_account"]:
+        raise HTTPException(
+            403,
+            {
+                "code": "judge_account",
+                "message": "The judge account can't be deleted. Its sample data resets daily.",
+            },
+        )
     files = _user_files(user.id)
     if files:
         _delete_files(files)
