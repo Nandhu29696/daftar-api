@@ -151,6 +151,37 @@ def sample_documents(today: date) -> list[dict]:
     ]
 
 
+def replace_with_family(conn, user_id: str, documents: list[dict]) -> None:
+    """Replaces the account's people, documents, plans and phones with the sample family.
+    A document may carry "status" and "confidence" (default: confirmed, read at 100%)."""
+    conn.execute("delete from public.plans where user_id = %s", [user_id])
+    conn.execute("delete from public.device_tokens where user_id = %s", [user_id])
+    conn.execute("delete from public.people where owner_user_id = %s", [user_id])
+    people = [
+        conn.execute(
+            """insert into public.people (owner_user_id, name, relation)
+               values (%s, %s, %s) returning id""",
+            [user_id, name, relation],
+        ).fetchone()["id"]
+        for relation, name in FAMILY
+    ]
+    for d in documents:
+        conn.execute(
+            """insert into public.documents
+                 (person_id, type, fields, confidence, issue_date, expiry_date, status, source)
+               values (%s, %s, %s, %s, %s, %s, %s, 'sample')""",
+            [
+                people[d["person"]],
+                d["type"],
+                json.dumps(d["fields"], ensure_ascii=False),
+                json.dumps(d.get("confidence", {"issue_date": 1.0, "expiry_date": 1.0})),
+                d["issue_date"],
+                d["expiry_date"],
+                d.get("status", "confirmed"),
+            ],
+        )
+
+
 def _ensure_account(conn, email: str, password: str) -> str:
     """Creates the sign-in account if missing; always resets its password and removes MFA."""
     row = conn.execute("select id from auth.users where email = %s", [email]).fetchone()
@@ -216,32 +247,7 @@ def reset_judge(today: date | None = None, *, gateway=None, plan: bool = True) -
                where id = %s""",
             [user_id],
         )
-        conn.execute("delete from public.plans where user_id = %s", [user_id])
-        conn.execute("delete from public.device_tokens where user_id = %s", [user_id])
-        conn.execute("delete from public.people where owner_user_id = %s", [user_id])
-        people = [
-            conn.execute(
-                """insert into public.people (owner_user_id, name, relation)
-                   values (%s, %s, %s) returning id""",
-                [user_id, name, relation],
-            ).fetchone()["id"]
-            for relation, name in FAMILY
-        ]
-        for d in sample_documents(today):
-            conn.execute(
-                """insert into public.documents
-                     (person_id, type, fields, confidence, issue_date, expiry_date, status,
-                      source)
-                   values (%s, %s, %s, %s, %s, %s, 'confirmed', 'sample')""",
-                [
-                    people[d["person"]],
-                    d["type"],
-                    json.dumps(d["fields"], ensure_ascii=False),
-                    json.dumps({"issue_date": 1.0, "expiry_date": 1.0}),
-                    d["issue_date"],
-                    d["expiry_date"],
-                ],
-            )
+        replace_with_family(conn, user_id, sample_documents(today))
 
     if plan:
         from app.agents.planner import plan_for_user
