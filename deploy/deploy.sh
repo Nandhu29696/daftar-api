@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Deploy the API to the VPS.  Run from the repo root in Git Bash:
 #
-#   bash deploy/deploy.sh <ssh-user>@<server-ip> <api-domain> [uat|prod]
+#   bash deploy/deploy.sh <ssh-user>@<server-ip> <api-domain> [uat|prod] [web-domain]
+#
+# The web app (D-046) is served on web-domain; default: the API domain with "api." -> "app.".
+# Upload the web build itself with the app repo's scripts/deploy-web.sh.
 #
 # Copies the API code and the compose files, uploads .env.<env> as the server's
 # settings file (inside a folder only the deploy user can open), then builds and restarts the containers.
@@ -10,6 +13,7 @@ set -euo pipefail
 TARGET=${1:?usage: deploy.sh user@host api-domain [uat|prod]}
 DOMAIN=${2:?usage: deploy.sh user@host api-domain [uat|prod]}
 ENV_NAME=${3:-uat}
+WEB_DOMAIN=${4:-${DOMAIN/#api./app.}}
 SETTINGS=".env.${ENV_NAME}"
 REMOTE_DIR="/opt/daftar"
 
@@ -23,7 +27,7 @@ tar -czf /tmp/daftar-api.tgz \
   --exclude='./deploy' --exclude='./tests' -C . .
 
 echo "==> Uploading to $TARGET:$REMOTE_DIR"
-ssh "$TARGET" "sudo mkdir -p $REMOTE_DIR/api $REMOTE_DIR/secrets && sudo chown -R \$(id -un) $REMOTE_DIR && chmod 700 $REMOTE_DIR/secrets"
+ssh "$TARGET" "sudo mkdir -p $REMOTE_DIR/api $REMOTE_DIR/secrets $REMOTE_DIR/web && sudo chown -R \$(id -un) $REMOTE_DIR && chmod 700 $REMOTE_DIR/secrets"
 scp -q /tmp/daftar-api.tgz deploy/docker-compose.yml deploy/Caddyfile "$TARGET:$REMOTE_DIR/"
 scp -q "$SETTINGS" "$TARGET:$REMOTE_DIR/secrets/api.env"
 # Push reminders (D-051): the Firebase service-account key, if present on this PC.
@@ -37,7 +41,7 @@ rm -f /tmp/daftar-api.tgz
 
 echo "==> Building and starting"
 ssh "$TARGET" "set -e; cd $REMOTE_DIR && chmod 644 secrets/api.env secrets/firebase-service-account.json && rm -rf api/* && tar -xzf daftar-api.tgz -C api && rm daftar-api.tgz && \
-  printf 'API_DOMAIN=%s\nDAFTAR_ENV=%s\n' '$DOMAIN' '$ENV_NAME' > .env && \
+  printf 'API_DOMAIN=%s\nWEB_DOMAIN=%s\nDAFTAR_ENV=%s\n' '$DOMAIN' '$WEB_DOMAIN' '$ENV_NAME' > .env && \
   sudo docker compose up -d --build && sudo docker compose ps"
 
 echo "==> Checking https://$DOMAIN/health"
