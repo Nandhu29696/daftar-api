@@ -40,8 +40,10 @@ services:
       - "443:443"
     environment:
       API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+      WEB_DOMAIN: ${WEB_DOMAIN:?set WEB_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/web:ro  # the web app; scripts/deploy-web.sh in the app repo fills it
       - caddy_data:/data
       - caddy_config:/config
 

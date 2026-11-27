@@ -28,6 +28,10 @@ class Settings(BaseSettings):
 
     supabase_service_role_key: str = ""
 
+    # Judge account with sample documents (D-049). Password only in .env / .env.uat.
+    judge_email: str = ""
+    judge_password: str = ""
+
     # Renewal rules differ by emirate; users have no emirate field yet (D-035).
     default_emirate: str = "DXB"
 

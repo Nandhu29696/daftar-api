@@ -12,3 +12,21 @@
 	}
 	reverse_proxy api:8000
 }
+
+# The web app (D-046): the Flutter web build, uploaded to /opt/daftar/web by the app repo's
+# scripts/deploy-web.sh. Also serves privacy.html and terms.html (D-086).
+{$WEB_DOMAIN} {
+	encode gzip
+	root * /srv/web
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	# New builds must reach judges at once: never cache the entry files.
+	@entry path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /version.json
+	header @entry Cache-Control "no-cache"
+	try_files {path} /index.html
+	file_server
+}
