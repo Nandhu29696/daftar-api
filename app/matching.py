@@ -99,3 +99,28 @@ def decide(new: Saved, existing: list[tuple[str, Saved]]) -> tuple[Kind | None, 
         if kind in found:
             return kind, found[kind]
     return None, []
+
+
+# --- Whose document is it? (golden case 030) ------------------------------------------------
+
+_NAME_FIELDS = ("name_en", "member_name", "tenant_name")
+_SAMPLE = re.compile(r"\(sample\)|-\s*sample\b", re.IGNORECASE)
+
+
+def _name_parts(name: str) -> set[str]:
+    clean = _SAMPLE.sub(" ", name)
+    return {p for p in re.findall(r"[A-Za-z]+", clean.lower()) if len(p) >= 3}
+
+
+def owner_mismatch(fields: dict, person_name: str) -> bool:
+    """True when the English name read from the document shares no name with the person it is
+    being added to: probably someone else's document. Unknown (no English name read, or only
+    Arabic) is never a mismatch; the user is asked, nothing is blocked."""
+    for key in _NAME_FIELDS:
+        raw = fields.get(key)
+        if isinstance(raw, dict):
+            raw = raw.get("value")
+        read = _name_parts(str(raw or ""))
+        if read:
+            return not (read & _name_parts(person_name))
+    return False
