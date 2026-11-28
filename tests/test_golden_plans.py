@@ -19,8 +19,8 @@ CASES = [yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted(CASES_DIR
 PLAN_CASES = [c for c in CASES if c["expected"]["plan_order"] is not None]
 
 
-def test_there_are_40_cases() -> None:
-    assert len(CASES) == 40
+def test_there_are_41_cases() -> None:
+    assert len(CASES) == 41  # 001-040 + 041 (D-061, typed injection)
     assert len(PLAN_CASES) == 12
 
 
