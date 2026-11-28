@@ -1,8 +1,9 @@
 """Langfuse tracing (D-037): one trace per model call, with names and numbers taken out.
 
-Off until LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set. Events go to Langfuse's public
-ingestion API (`POST /api/public/ingestion`) from a background thread, so a slow or broken
-Langfuse never slows or breaks a user's request. No SDK is needed.
+Off until LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set. Each call is one OpenTelemetry
+span (OTLP/HTTP JSON) sent to Langfuse's `POST /api/public/otel/v1/traces` from a background
+thread, so a slow or broken Langfuse never slows or breaks a user's request. No SDK is needed.
+(The legacy /api/public/ingestion API was removed from Langfuse Cloud on 16 Nov 2026.)
 
 What is sent: the task (reader, planner, assistant), the model and provider, tokens, time,
 cost in AED, the retries, and the prompt and answer after `redact`. What never is: photos
@@ -19,7 +20,7 @@ import logging
 import re
 import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -98,7 +99,9 @@ class Tracer:
     ):
         self.enabled = bool(public_key and secret_key)
         self._auth = (public_key, secret_key)
-        self._url = (host or "https://cloud.langfuse.com").rstrip("/") + "/api/public/ingestion"
+        self._url = (host or "https://cloud.langfuse.com").rstrip(
+            "/"
+        ) + "/api/public/otel/v1/traces"
         self._transport = transport
         self._background = background
 
@@ -121,56 +124,69 @@ class Tracer:
         """Send one trace. Returns its id (for agent_runs.trace_id), or None when off."""
         if not self.enabled:
             return None
-        trace_id = str(uuid.uuid4())
-        now = datetime.now(UTC).isoformat()
+        trace_id = uuid.uuid4().hex  # OTLP: 32 hex characters
         meta = {"provider": provider, "cost_aed": cost_aed, "attempts": attempts or []}
-        batch = [
-            {
-                "id": str(uuid.uuid4()),
-                "timestamp": now,
-                "type": "trace-create",
-                "body": {
-                    "id": trace_id,
-                    "name": task,
-                    "timestamp": started.isoformat(),
-                    "tags": ["daftar", settings.env],
-                    "metadata": meta,
-                },
-            },
-            {
-                "id": str(uuid.uuid4()),
-                "timestamp": now,
-                "type": "generation-create",
-                "body": {
-                    "id": str(uuid.uuid4()),
-                    "traceId": trace_id,
-                    "name": task,
-                    "model": model,
-                    "startTime": started.isoformat(),
-                    "endTime": ended.isoformat(),
-                    "input": redact(messages),
-                    "output": redact(output) if output is not None else None,
-                    "usage": {"input": tokens_in, "output": tokens_out, "unit": "TOKENS"},
-                    "metadata": meta,
-                    "level": "ERROR" if error else "DEFAULT",
-                    "statusMessage": error,
-                },
-            },
-        ]
+        attrs = {
+            "langfuse.trace.name": task,
+            "langfuse.trace.tags": json.dumps(["daftar", settings.env]),
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.level": "ERROR" if error else "DEFAULT",
+            "langfuse.observation.input": json.dumps(redact(messages), ensure_ascii=False),
+            "langfuse.observation.metadata": json.dumps(meta, ensure_ascii=False),
+            "gen_ai.request.model": model,
+            "gen_ai.usage.input_tokens": tokens_in,
+            "gen_ai.usage.output_tokens": tokens_out,
+        }
+        if output is not None:
+            attrs["langfuse.observation.output"] = json.dumps(redact(output), ensure_ascii=False)
+        if error:
+            attrs["langfuse.observation.status_message"] = error
+        span = {
+            "traceId": trace_id,
+            "spanId": uuid.uuid4().hex[:16],
+            "name": task,
+            "kind": 1,
+            "startTimeUnixNano": str(int(started.timestamp() * 1e9)),
+            "endTimeUnixNano": str(int(ended.timestamp() * 1e9)),
+            "attributes": [_attr(k, v) for k, v in attrs.items()],
+            "status": {"code": 2, "message": error} if error else {"code": 1},
+        }
+        body = {
+            "resourceSpans": [
+                {
+                    "resource": {"attributes": [_attr("service.name", "daftar-api")]},
+                    "scopeSpans": [{"scope": {"name": "daftar.gateway"}, "spans": [span]}],
+                }
+            ]
+        }
         if self._background:
-            threading.Thread(target=self._send, args=(batch,), daemon=True).start()
+            threading.Thread(target=self._send, args=(body,), daemon=True).start()
         else:
-            self._send(batch)
+            self._send(body)
         return trace_id
 
-    def _send(self, batch: list[dict[str, Any]]) -> None:
+    def _send(self, body: dict[str, Any]) -> None:
         try:
             with httpx.Client(transport=self._transport, timeout=10) as client:
-                r = client.post(self._url, json={"batch": batch}, auth=self._auth)
+                r = client.post(
+                    self._url,
+                    json=body,
+                    auth=self._auth,
+                    headers={"x-langfuse-ingestion-version": "4"},
+                )
             if r.status_code >= 300:
-                log.warning("langfuse ingestion answered %s", r.status_code)
+                log.warning("langfuse OTLP answered %s", r.status_code)
         except httpx.HTTPError as err:
             log.warning("langfuse unreachable: %s", type(err).__name__)
+
+
+def _attr(key: str, value: Any) -> dict[str, Any]:
+    """One OTLP attribute."""
+    if isinstance(value, bool):
+        return {"key": key, "value": {"boolValue": value}}
+    if isinstance(value, int):
+        return {"key": key, "value": {"intValue": str(value)}}
+    return {"key": key, "value": {"stringValue": str(value)}}
 
 
 tracer = Tracer(settings.langfuse_public_key, settings.langfuse_secret_key, settings.langfuse_host)
