@@ -96,3 +96,22 @@ def test_langfuse_down_never_breaks_the_call() -> None:
     broken = Tracer("pk", "sk", "https://lf.test", httpx.MockTransport(down), False)
     gw = ModelGateway([PRIMARY], transport=httpx.MockTransport(lambda r: ok("hi")), trace=broken)
     assert gw.chat("planner", [{"role": "user", "content": "hi"}]).text == "hi"
+
+
+def test_names_from_the_context_are_masked_in_the_answer_too() -> None:
+    """Ask sends people and documents by name; the model's answer repeats them."""
+    sent: list[dict] = []
+    context = {
+        "people": [{"name": "Aisha Rahman (sample)", "relation": "self"}],
+        "documents": [{"person": "Yusuf Rahman (sample)", "type": "emirates_id"}],
+    }
+    messages = [{"role": "user", "content": "Context: " + json.dumps(context)}]
+    answer = json.dumps({"answer": "Aisha’s visa first; then Yusuf Rahman's ID."})
+    tracer(sent).record(
+        "assistant", messages, model="m", provider="p", started=NOW, ended=NOW, output=answer
+    )
+    span = sent[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    text = json.dumps(span["attributes"], ensure_ascii=False)
+    for name in ("Aisha", "Yusuf", "Rahman"):
+        assert name not in text, name
+    assert "[name]" in text
