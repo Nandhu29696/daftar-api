@@ -58,6 +58,14 @@ def check(
     def fmt(d: date) -> str:
         return f"{d.day} {d:%b %Y}"
 
+    def when(exp: date) -> str:
+        """Already expired, expires before leaving, or during the trip: said as such."""
+        if exp < today:
+            return f"expired on {fmt(exp)}"
+        if exp < depart:
+            return f"expires on {fmt(exp)}, before you leave"
+        return f"expires on {fmt(exp)}, while you are away"
+
     for pid, name in people.items():
         visa = latest.get((pid, "residence_visa"))
         if visa is None:
@@ -78,7 +86,7 @@ def check(
             out.append(Finding(name, "warn", "No passport in Daftar: add it to check it."))
         elif passport < back:
             out.append(Finding(
-                name, "stop", f"Passport expires on {fmt(passport)}, during the trip.",
+                name, "stop", f"Passport {when(passport)}.",
                 ICP_RESIDENCE,
             ))  # fmt: skip
         elif passport < back + timedelta(days=PASSPORT_MARGIN_DAYS):
@@ -96,7 +104,7 @@ def check(
             exp = latest.get((pid, t))
             if exp is not None and exp < back:
                 out.append(Finding(
-                    name, "warn", f"{label} expires on {fmt(exp)}, while you are away."
+                    name, "warn", f"{label} {when(exp)}. Renew it before you travel."
                 ))  # fmt: skip
 
     if days > MAX_DAYS_OUTSIDE:

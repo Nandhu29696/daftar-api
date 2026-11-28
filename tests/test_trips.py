@@ -55,3 +55,19 @@ def test_trip_check_endpoint(new_user) -> None:
     assert any("Emirates ID expires on 20 Jan 2027" in t for t in texts)
     bad = user.post("/trip-check", json={"depart": "2027-02-01", "back": "2027-01-01"})
     assert bad.status_code == 422
+
+
+def test_already_expired_and_before_leaving_are_said_plainly() -> None:
+    """Phone check 28 Nov: insurance that ended 18 Nov said 'while you are away'."""
+    docs = [
+        doc("residence_visa", "2028-01-01"),
+        doc("passport", "2030-01-01"),
+        doc("health_insurance", "2026-11-18"),
+        doc("emirates_id", "2026-12-10"),
+    ]
+    found = check(P, docs, date(2026, 12, 20), date(2027, 1, 5), TODAY)
+    texts = [f.text for f in found]
+    assert "Health insurance expired on 18 Nov 2026. Renew it before you travel." in texts
+    assert (
+        "Emirates ID expires on 10 Dec 2026, before you leave. Renew it before you travel." in texts
+    )
