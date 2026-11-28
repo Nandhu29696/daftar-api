@@ -40,6 +40,48 @@ DRAFT_TO: dict[DocType, str] = {
     DocType.HEALTH_INSURANCE: "insurer",
     DocType.TENANCY_CONTRACT: "landlord",
 }
+# E-013: appointments a renewal needs. Daftar says when to book and links the official booking
+# channel; the user books. `verified` = the exact page was checked (28 Nov 2026).
+APPOINTMENTS: dict[DocType, list[dict[str, Any]]] = {
+    DocType.RESIDENCE_VISA: [
+        {
+            "appointment": "medical_fitness",
+            "title": "Book the medical fitness test",
+            "note": "Most residence renewals need a medical fitness result. Book it before the "
+            "visa application; the result is sent to you by email and SMS.",
+            "links": [
+                {
+                    "label": "Dubai: DHA medical fitness (website, DHA app or 800DHA)",
+                    "url": "https://www.dha.gov.ae",
+                    "verified": False,
+                },
+                {
+                    "label": "Other emirates: EHS medical fitness for residency",
+                    "url": "https://www.ehs.gov.ae/EN/services/services-directory/"
+                    "examination-of-medical-fitness-for-residency-visa",
+                    "verified": True,
+                },
+            ],
+        }
+    ],
+    DocType.EMIRATES_ID: [
+        {
+            "appointment": "biometrics",
+            "title": "Book fingerprints if ICP asks",
+            "note": "After paying the Emirates ID renewal, ICP may ask for fingerprints and a "
+            "photo (over 15s). Book that appointment in the ICP app or website; not every "
+            "centre takes residents.",
+            "links": [
+                {
+                    "label": "ICP: appointments and centres",
+                    "url": "https://icp.gov.ae/en/faq/",
+                    "verified": True,
+                },
+            ],
+        }
+    ],
+}
+
 OFFICIAL_CHANNEL: dict[DocType, str] = {
     DocType.RESIDENCE_VISA: "ICP or GDRFA",
     DocType.EMIRATES_ID: "ICP",
@@ -167,6 +209,20 @@ def build_actions(plan: Plan, words: PlannerOutput) -> list[dict[str, Any]]:
                 "payload": {**base, "date": step.start_by.isoformat()},
             }
         )
+        for appt in APPOINTMENTS.get(step.doc_type, []):
+            actions.append(
+                {
+                    "kind": "calendar_event",
+                    "title": appt["title"],
+                    "payload": {
+                        **base,
+                        "date": step.start_by.isoformat(),
+                        "appointment": appt["appointment"],
+                        "note": appt["note"],
+                        "links": appt["links"],
+                    },
+                }
+            )
         remind_on = max(step.due_date - timedelta(days=7), plan.today)
         if remind_on > step.start_by:
             title = next((a.title for a in w.actions if a.kind == "reminder" and a.title), None)
@@ -209,10 +265,10 @@ def build_actions(plan: Plan, words: PlannerOutput) -> list[dict[str, Any]]:
 
 
 def _action_key(a: dict[str, Any]) -> tuple:
-    """One action of each kind per renewal, so kind + document + due date identifies it across
-    plans, even after the user edited its date (D-041)."""
+    """One action of each kind per renewal (and per appointment, E-013), so kind + document +
+    due date identifies it across plans, even after the user edited its date (D-041)."""
     p = a["payload"]
-    return (a["kind"], p.get("document_id"), p.get("due_date"))
+    return (a["kind"], p.get("document_id"), p.get("due_date"), p.get("appointment"))
 
 
 EDITABLE = ("date", "subject", "body", "items")
@@ -354,8 +410,9 @@ def plan_for_user(
                 )
         conn.execute(
             """insert into public.agent_runs
-                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome)
-               values (%s, 'planner', %s, %s, %s, %s, %s, %s)""",
+                 (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome,
+                  trace_id)
+               values (%s, 'planner', %s, %s, %s, %s, %s, %s, %s)""",
             [
                 user_id,
                 run.model if run else None,
@@ -364,6 +421,7 @@ def plan_for_user(
                 run.cost_aed if run else 0,
                 run.latency_ms if run else None,
                 run.outcome if run else ("error" if plan.steps else "ok"),
+                run.trace_id if run else None,
             ],
         )
     return PlanResult(

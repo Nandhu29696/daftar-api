@@ -7,7 +7,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import errors
 from app.config import settings
 from app.db import close_pool, open_pool
-from app.routers import actions, activity, ask, costs, devices, documents, me, people, plans
+from app.routers import (
+    actions,
+    activity,
+    ask,
+    costs,
+    devices,
+    documents,
+    forms,
+    me,
+    people,
+    plans,
+    trips,
+)
 
 
 @asynccontextmanager
@@ -41,6 +53,8 @@ for router in (
     ask.router,
     activity.router,
     costs.router,
+    forms.router,
+    trips.router,
 ):
     app.include_router(router)
 
