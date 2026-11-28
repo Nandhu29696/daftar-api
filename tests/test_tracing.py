@@ -16,8 +16,10 @@ NOW = datetime(2026, 11, 28, 6, 0, tzinfo=UTC)
 
 def tracer(sent: list[dict]) -> Tracer:
     def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/public/otel/v1/traces"
+        assert request.headers["x-langfuse-ingestion-version"] == "4"
         sent.append({"auth": request.headers.get("authorization"), **json.loads(request.content)})
-        return httpx.Response(207, json={"successes": [], "errors": []})
+        return httpx.Response(200, json={})
 
     return Tracer("pk-test", "sk-test", "https://lf.test", httpx.MockTransport(handler), False)
 
@@ -57,14 +59,16 @@ def test_one_trace_per_call_with_tokens_and_cost() -> None:
         trace=tracer(sent),
     )
     result = gw.chat("planner", [{"role": "user", "content": "hi"}])
-    assert result.trace_id
+    assert result.trace_id and len(result.trace_id) == 32
     (call,) = sent
     assert call["auth"].startswith("Basic ")
-    trace, gen = call["batch"]
-    assert trace["type"] == "trace-create" and trace["body"]["id"] == result.trace_id
-    assert gen["type"] == "generation-create" and gen["body"]["traceId"] == result.trace_id
-    assert gen["body"]["usage"] == {"input": 900, "output": 100, "unit": "TOKENS"}
-    assert gen["body"]["model"] == "qwen3:8b"
+    (span,) = call["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert span["traceId"] == result.trace_id and len(span["spanId"]) == 16
+    attrs = {a["key"]: a["value"] for a in span["attributes"]}
+    assert attrs["langfuse.observation.type"] == {"stringValue": "generation"}
+    assert attrs["gen_ai.usage.input_tokens"] == {"intValue": "900"}
+    assert attrs["gen_ai.usage.output_tokens"] == {"intValue": "100"}
+    assert attrs["gen_ai.request.model"] == {"stringValue": "qwen3:8b"}
 
 
 def test_a_failed_call_is_traced_as_an_error() -> None:
@@ -79,7 +83,10 @@ def test_a_failed_call_is_traced_as_an_error() -> None:
         gw.chat("planner", [{"role": "user", "content": "hi"}])
     except Exception:  # noqa: BLE001, S110
         pass
-    assert sent[0]["batch"][1]["body"]["level"] == "ERROR"
+    span = sent[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    attrs = {a["key"]: a["value"] for a in span["attributes"]}
+    assert attrs["langfuse.observation.level"] == {"stringValue": "ERROR"}
+    assert span["status"]["code"] == 2
 
 
 def test_langfuse_down_never_breaks_the_call() -> None:
