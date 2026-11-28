@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     model_price_in_usd: float = 0.0
     model_price_out_usd: float = 0.0
 
+    # Langfuse tracing (D-037). Off while the keys are empty. Host defaults to Langfuse Cloud (EU).
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = ""
+
     confidence_threshold: float = 0.80  # below this, the Reader asks the user
     watch_window_days: int = 60  # Watcher wakes the Planner inside this window
     max_upload_bytes: int = 10 * 1024 * 1024  # matches the storage bucket limit
