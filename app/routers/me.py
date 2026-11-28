@@ -12,7 +12,8 @@ from app.models import Me, MeUpdate
 
 router = APIRouter(tags=["me"])
 
-_ME = """select id, language, consent_server_processing, consent_family_data, consent_updated_at
+_ME = """select id, language, consent_server_processing, consent_family_data, consent_updated_at,
+                 auto_approve
           from public.users where id = %s"""
 
 
@@ -32,6 +33,8 @@ def get_me(user: User) -> dict:
 @router.patch("/me", response_model=Me)
 def update_me(body: MeUpdate, user: User) -> dict:
     changes = body.model_dump(exclude_none=True)
+    if "auto_approve" in changes:
+        changes["auto_approve"] = sorted(set(changes["auto_approve"]))
     with as_user(user) as conn:
         if changes:
             columns = list(changes)  # only names from MeUpdate's fixed fields
