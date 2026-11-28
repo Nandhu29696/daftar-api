@@ -19,6 +19,7 @@ from app.routers import (
     people,
     plans,
     trips,
+    weather,
 )
 
 
@@ -55,6 +56,7 @@ for router in (
     costs.router,
     forms.router,
     trips.router,
+    weather.router,
 ):
     app.include_router(router)
 
