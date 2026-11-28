@@ -18,6 +18,7 @@ def perfect(case: dict) -> dict:
         "plan_order": exp["plan_order"],
         "questions": exp["questions"],
         "declined": exp["decline"] is not None,
+        "decline_channel": (exp["decline"] or {}).get("official_channel"),
         **{k: exp[k] for k in run_eval.BEHAVIOUR_KEYS},
     }
 
@@ -25,6 +26,7 @@ def perfect(case: dict) -> dict:
 def test_perfect_answers_score_full_marks() -> None:
     for case in CASES:
         scores = run_eval.score(case, perfect(case))
+        assert scores.pop("_misses") == [], case["id"]
         assert all(v in (None, 1.0) for v in scores.values()), (case["id"], scores)
 
 

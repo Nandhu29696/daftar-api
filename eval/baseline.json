@@ -1,7 +1,7 @@
 {
-  "field_accuracy": 0.0,
-  "plan_order_accuracy": 0.0,
-  "behaviour_accuracy": 0.0,
+  "field_accuracy": 0.95,
+  "plan_order_accuracy": 1.0,
+  "behaviour_accuracy": 0.95,
   "reader_field_accuracy": 0.95,
   "reader_doc_type_accuracy": 0.95,
   "reader_behaviour_accuracy": 0.9,

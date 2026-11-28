@@ -30,11 +30,12 @@ def load_cases(folder: Path) -> list[dict]:
     ]
 
 
-def predict(case: dict) -> dict:
-    """Run the real pipeline at temperature 0. Returns {"fields": {...}, "plan_order": [...]}."""
-    from app.agents.pipeline import run_case  # built in D-032..D-036
+def predict(case: dict, gateway) -> dict:
+    """Run the whole pipeline (app/agents/pipeline.py) on one case with the live models."""
+    from app.agents.pipeline import run_case
+    from tests.seed_rules import SEED_RULES  # the rules in supabase/seed.sql
 
-    return run_case(case["input"], temperature=0)
+    return run_case(case["input"], rules=SEED_RULES, gateway=gateway)
 
 
 BEHAVIOUR_KEYS = (
@@ -67,7 +68,7 @@ def score(case: dict, got: dict) -> dict[str, float | None]:
     want = expected_fields(case)
     got_fields = got.get("fields", {})
     fields = (
-        sum(str(got_fields.get(k)) == str(v) for k, v in want.items()) / len(want) if want else None
+        sum(same_value(got_fields.get(k), v) for k, v in want.items()) / len(want) if want else None
     )
 
     order = None
@@ -84,14 +85,29 @@ def score(case: dict, got: dict) -> dict[str, float | None]:
         )
         return sorted(got_v) == sorted(want_v) if isinstance(want_v, list) else got_v == want_v
 
-    behaviour = float(
-        all(same(k) for k in BEHAVIOUR_KEYS)
-        and bool(got.get("declined")) == (exp["decline"] is not None)
+    decline_ok = bool(got.get("declined")) == (exp["decline"] is not None) and (
+        exp["decline"] is None
+        or (got.get("decline_channel") or "none") == exp["decline"]["official_channel"]
     )
+    behaviour = float(all(same(k) for k in BEHAVIOUR_KEYS) and decline_ok)
+    misses = [
+        f"{k}: got {got_fields.get(k)!r}, want {v!r}"
+        for k, v in want.items()
+        if not same_value(got_fields.get(k), v)
+    ]
+    misses += [f"{k}: got {got.get(k)!r}, want {exp[k]!r}" for k in BEHAVIOUR_KEYS if not same(k)]
+    if order == 0.0:
+        misses.append(
+            f"plan: got {got.get('plan_order')} {got.get('questions')}, "
+            f"want {exp['plan_order']} {exp['questions']}"
+        )
+    if not decline_ok:
+        misses.append(f"decline: got {got.get('decline_channel')!r}, want {exp['decline']!r}")
     return {
         "field_accuracy": fields,
         "plan_order_accuracy": order,
         "behaviour_accuracy": behaviour,
+        "_misses": misses,
     }
 
 
@@ -298,24 +314,38 @@ def main() -> int:
             return 1
         return 0
 
-    try:
-        import app.agents.pipeline  # noqa: F401
-    except ImportError:
-        print(f"{len(cases)} cases found; agent pipeline not built yet, skipping scoring.")
-        return 0
+    from app.gateway import GatewayError, ModelGateway
 
+    gateway = ModelGateway()
     totals: dict[str, list[float]] = {}
+    report, skipped = [], []
     for case in cases:
-        scores = score(case, predict(case))
+        try:
+            got = predict(case, gateway)
+        except (GatewayError, ValueError) as err:
+            # A provider limit or outage says nothing about Daftar: list it to run again.
+            print(f"{case['_file']}: SKIPPED ({type(err).__name__})")
+            skipped.append(case["_file"])
+            continue
+        scores = score(case, got)
+        misses = scores.pop("_misses")
         shown = ", ".join(f"{k.split('_')[0]} {v:.0%}" for k, v in scores.items() if v is not None)
         print(f"{case['_file']}: {shown}")
+        for m in misses:
+            print(f"    {m}")
         for key, value in scores.items():
             if value is not None:
                 totals.setdefault(key, []).append(value)
+        report.append({"case": case["_file"], "category": case["category"], **scores,
+                       "misses": misses})  # fmt: skip
+        _save(args.report, report)
+        time.sleep(args.pause)
 
     result = {key: sum(vals) / len(vals) for key, vals in totals.items()}
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
     print(json.dumps(result, indent=2))
+    if skipped:
+        print(f"Skipped (provider limits), run again with --only: {','.join(skipped)}")
 
     failed = [k for k, v in result.items() if v < baseline.get(k, 0.0)]
     if failed:

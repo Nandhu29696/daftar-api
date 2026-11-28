@@ -46,6 +46,13 @@ right. Not guessing is the point.
 The plan-order cases are also checked against the planning code on every test run
 (`tests/test_golden_plans.py`), so the cases and the code cannot drift apart.
 
+## Whole pipeline (D-060)
+
+`python eval/run_eval.py --cases eval/cases --baseline eval/baseline.json --pause 3` runs every
+case through `app/agents/pipeline.py` with the live models and scores all three metrics.
+Provider limits are skipped and listed for a re-run (`--only`). Latest results:
+[docs/EVAL_RESULTS.md](../docs/EVAL_RESULTS.md).
+
 ## Reader only (D-032)
 
 Until the whole pipeline exists, the Reader can be scored on its own. It sends each case's

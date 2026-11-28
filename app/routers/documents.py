@@ -311,7 +311,10 @@ async def read_on_server(
 
     # Check the person first, so nothing goes to the model for someone the user can't see.
     with as_user(user) as conn:
-        if not conn.execute("select 1 from public.people where id = %s", [person_id]).fetchone():
+        person = conn.execute(
+            "select name from public.people where id = %s", [person_id]
+        ).fetchone()
+        if not person:
             return api_error(404, "not_found", "That person doesn't exist.")
 
     try:
@@ -333,4 +336,10 @@ async def read_on_server(
         document = _insert(conn, _as_document(read, person_id, source))
     outcome = "asked_user" if document.get("needs_confirming") else read.run.outcome
     await run_in_threadpool(_log_run, user, read.run, outcome)
-    return {"document": document, "suspicious_text": read.output.suspicious_text is not None}
+    values = {name: r.value for name, r in read.output.fields.items()}
+    return {
+        "document": document,
+        "suspicious_text": read.output.suspicious_text is not None,
+        # Golden case 030: the name on it isn't this person's. Saved anyway; the user is told.
+        "owner_mismatch": matching.owner_mismatch(values, person["name"]),
+    }
