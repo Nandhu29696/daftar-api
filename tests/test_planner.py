@@ -103,13 +103,36 @@ def test_code_decides_actions_and_dates() -> None:
     assert source == "model"
     actions = build_actions(plan, words)
     visa = [a for a in actions if a["payload"]["doc_type"] == "residence_visa"]
-    assert [a["kind"] for a in visa] == ["calendar_event", "reminder", "checklist", "draft_message"]
+    assert [a["kind"] for a in visa] == [
+        "calendar_event", "calendar_event", "reminder", "checklist", "draft_message",
+    ]  # fmt: skip
     assert visa[0]["payload"]["date"] == "2026-12-20"  # start_by, never before today
-    assert visa[1]["payload"]["date"] == "2027-01-08"  # 7 days before expiry
-    assert visa[3]["payload"]["to"] == "hr"
+    assert visa[2]["payload"]["date"] == "2027-01-08"  # 7 days before expiry
+    assert visa[4]["payload"]["to"] == "hr"
     eid = [a for a in actions if a["payload"]["doc_type"] == "emirates_id"]
     # No HR or landlord draft for the Emirates ID, whatever the model proposed.
     assert "draft_message" not in [a["kind"] for a in eid]
+
+
+def test_appointments_say_when_to_book_with_official_links() -> None:
+    """E-013: medical fitness with the visa, fingerprints with the Emirates ID. The user books."""
+    plan = build_plan(facts(), RULES, TODAY)
+    words, _, _ = word_plan(plan, "en", FakeGateway())
+    booked = {
+        a["payload"]["appointment"]: a
+        for a in build_actions(plan, words)
+        if a["payload"].get("appointment")
+    }
+    fitness, prints = booked["medical_fitness"], booked["biometrics"]
+    assert fitness["payload"]["doc_type"] == "residence_visa"
+    assert fitness["payload"]["date"] == "2026-12-20"  # with the start of the renewal
+    assert prints["payload"]["doc_type"] == "emirates_id"
+    for appt in booked.values():
+        assert appt["kind"] == "calendar_event"
+        assert all(".gov.ae" in link["url"] for link in appt["payload"]["links"])
+    # Each appointment is its own action across replans, not the renewal's start entry.
+    keys = {planner._action_key(a) for a in build_actions(plan, words)}
+    assert len(keys) == len(build_actions(plan, words))
 
 
 def test_model_that_changes_the_steps_is_overruled() -> None:
