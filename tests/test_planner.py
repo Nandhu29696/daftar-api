@@ -182,7 +182,12 @@ def add_doc(user, doc_type: str, expiry: date) -> str:
 
 
 def calendar_steps(plan: dict) -> list[dict]:
-    return [a for a in plan["actions"] if a["kind"] == "calendar_event"]
+    """The renewal's start entries (not its appointments, E-013)."""
+    return [
+        a
+        for a in plan["actions"]
+        if a["kind"] == "calendar_event" and not a["payload"].get("appointment")
+    ]
 
 
 def test_plan_is_written_in_rule_order_and_shown_to_the_user(new_user) -> None:
