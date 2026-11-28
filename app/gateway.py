@@ -17,12 +17,14 @@ import base64
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.config import Settings, settings
+from app.tracing import Tracer, tracer
 
 Task = Literal["reader", "planner"]
 
@@ -63,6 +65,7 @@ class GatewayResult:
     latency_ms: int
     attempts: list[dict[str, Any]] = field(default_factory=list)
     cost_aed: float = 0.0
+    trace_id: str | None = None  # Langfuse trace (D-037), when tracing is on
 
     @property
     def outcome(self) -> str:
@@ -131,8 +134,10 @@ class ModelGateway:
         transport: httpx.BaseTransport | None = None,
         timeout: float | None = None,
         backoff_seconds: float = 1.0,
+        trace: Tracer | None = None,
     ):
         self.providers = providers or providers_from(settings)
+        self._tracer = trace or tracer
         self._client = httpx.Client(
             transport=transport, timeout=timeout or settings.model_timeout_seconds
         )
@@ -151,6 +156,7 @@ class ModelGateway:
         max_tokens: int = 2048,
     ) -> GatewayResult:
         attempts: list[dict[str, Any]] = []
+        began = datetime.now(UTC)
         for provider in self.providers:
             for attempt in (1, 2):
                 started = time.monotonic()
@@ -181,7 +187,32 @@ class ModelGateway:
                     {"provider": provider.name, "model": result.model, "attempt": attempt}
                 )
                 result.attempts = attempts
+                result.trace_id = self._tracer.record(
+                    task,
+                    messages,
+                    model=result.model,
+                    provider=result.provider,
+                    started=began,
+                    ended=datetime.now(UTC),
+                    output=result.text,
+                    tokens_in=result.tokens_in,
+                    tokens_out=result.tokens_out,
+                    cost_aed=result.cost_aed,
+                    attempts=attempts,
+                )
                 return result
+        last = attempts[-1] if attempts else {}
+        self._tracer.record(
+            task,
+            messages,
+            model=str(last.get("model", "")),
+            provider=str(last.get("provider", "")),
+            started=began,
+            ended=datetime.now(UTC),
+            output=None,
+            attempts=attempts,
+            error="no provider answered",
+        )
         raise GatewayError("No model provider answered. Try again in a few minutes.", attempts)
 
     def chat_json[M: BaseModel](
