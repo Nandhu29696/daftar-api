@@ -13,18 +13,24 @@ from app.agents.schemas import DocType
 Relation = Literal["self", "spouse", "child", "parent", "domestic_worker", "other"]
 
 
+AutoKind = Literal["reminder", "checklist", "calendar_event"]
+
+
 class Me(BaseModel):
     id: UUID
     language: Literal["en", "ar"]
     consent_server_processing: bool
     consent_family_data: bool
     consent_updated_at: datetime | None
+    # E-020: action kinds that go ahead without asking. Never draft_message.
+    auto_approve: list[AutoKind] = []
 
 
 class MeUpdate(BaseModel):
     language: Literal["en", "ar"] | None = None
     consent_server_processing: bool | None = None
     consent_family_data: bool | None = None
+    auto_approve: list[AutoKind] | None = None
 
 
 class Person(BaseModel):

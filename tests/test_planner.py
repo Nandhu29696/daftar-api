@@ -236,6 +236,36 @@ def test_replanning_keeps_decisions_on_unchanged_actions(new_user, db_url) -> No
         assert old.fetchone()[0] == "superseded"
 
 
+def test_private_kinds_the_user_allows_go_ahead_but_messages_still_ask(new_user, db_url) -> None:
+    """E-020: auto-approve covers reminders, checklists, calendar entries; never messages."""
+    user = new_user()
+    assert user.patch("/me", json={"auto_approve": ["draft_message"]}).status_code == 422
+    me = user.patch("/me", json={"auto_approve": ["reminder", "checklist", "reminder"]}).json()
+    assert me["auto_approve"] == ["checklist", "reminder"]
+    add_doc(user, "residence_visa", date(2027, 1, 15))
+    add_doc(user, "passport", date(2030, 5, 1))
+    add_doc(user, "health_insurance", date(2027, 6, 30))
+    planner.plan_for_user(user.id, TODAY, gateway=FakeGateway())
+
+    status = {a["kind"]: a for a in user.get("/plan").json()["actions"]}
+    assert status["reminder"]["status"] == "approved"
+    assert status["reminder"]["payload"]["auto_approved"] is True
+    assert status["checklist"]["status"] == "approved"
+    assert status["calendar_event"]["status"] == "proposed"  # not allowed by this user
+    assert status["draft_message"]["status"] == "proposed"
+    feed = [e["text"] for e in user.get("/activity").json()]
+    assert any(t.endswith("(allowed in your settings)") for t in feed)
+    assert not any(t.startswith("You approved") for t in feed)
+
+    with (
+        psycopg.connect(db_url, autocommit=True) as conn,
+        pytest.raises(psycopg.errors.CheckViolation),
+    ):
+        conn.execute(
+            "update public.users set auto_approve = '{draft_message}' where id = %s", [user.id]
+        )
+
+
 def test_refresh_endpoint_plans_now(new_user, monkeypatch) -> None:
     monkeypatch.setattr(planner, "get_gateway", lambda: FakeGateway())
     monkeypatch.setattr("app.routers.plans.today_in_dubai", lambda: TODAY)

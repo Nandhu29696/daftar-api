@@ -99,6 +99,9 @@ def from_audit(row: dict, docs: dict, actions: dict, people: dict | None = None)
                 at, who, "proposed", "Daftar proposed {n} for your approval", key=("proposed",)
             )
         to = details.get("status_to")
+        if to == "approved" and who == "daftar":
+            # E-020: a kind the user lets go ahead without asking.
+            return Event(at, who, "approved", f"Daftar approved{step} (allowed in your settings)")
         if to == "approved":
             return Event(at, who, "approved", f"You approved{step}")
         if to == "rejected":

@@ -34,6 +34,9 @@ log = logging.getLogger("daftar.planner")
 
 PROMPT = (Path(__file__).parent / "prompts" / "planner.md").read_text(encoding="utf-8")
 
+# E-020: kinds a user may let go ahead without asking. Private to the user; never a message.
+AUTO_APPROVABLE = frozenset({"reminder", "checklist", "calendar_event"})
+
 # Who a draft message may go to, by renewal. Anything else the model proposes is dropped.
 DRAFT_TO: dict[DocType, str] = {
     DocType.RESIDENCE_VISA: "hr",
@@ -303,7 +306,9 @@ def _facts(conn, user_id: str) -> tuple[list[DocumentFacts], list[Rule], str]:
         """select doc_type::text, depends_on::text[] as depends_on, renew_window_days,
                   min_validity_days, emirate, verified, source_url from public.rules"""
     ).fetchall()
-    lang = conn.execute("select language from public.users where id = %s", [user_id]).fetchone()
+    lang = conn.execute(
+        "select language, auto_approve from public.users where id = %s", [user_id]
+    ).fetchone()
     return (
         [DocumentFacts(**d) for d in docs],
         [Rule(**r) for r in rules],
@@ -382,18 +387,30 @@ def plan_for_user(
                    values (%s, 'proposed', %s) returning id""",
                 [user_id, summary],
             ).fetchone()["id"]
+            auto = AUTO_APPROVABLE & set(
+                (
+                    conn.execute(
+                        "select auto_approve from public.users where id = %s", [user_id]
+                    ).fetchone()
+                    or {}
+                ).get("auto_approve")
+                or []
+            )
             for n, a in enumerate(actions, start=1):
                 prev = previous.get(_action_key(a))
                 a = carry_over(a, prev)
                 status = prev["status"] if prev and prev["status"] != "failed" else "proposed"
-                conn.execute(
+                if prev is None and a["kind"] in auto:
+                    a = {**a, "payload": {**a["payload"], "auto_approved": True}}
+                row = conn.execute(
                     """insert into public.actions
                          (plan_id, deadline_id, step_order, kind, title, payload, status,
                           approved_at, rejected_at, executed_at)
                        values (%s,
                                (select id from public.deadlines
                                 where document_id = %s and due_date = %s),
-                               %s, %s, %s, %s, %s, %s, %s, %s)""",
+                               %s, %s, %s, %s, %s, %s, %s, %s)
+                       returning id""",
                     [
                         plan_id,
                         a["payload"]["document_id"],
@@ -407,7 +424,15 @@ def plan_for_user(
                         prev["rejected_at"] if status == "rejected" else None,
                         prev["executed_at"] if status == "done" else None,
                     ],
-                )
+                ).fetchone()
+                if prev is None and a["kind"] in auto:
+                    # A separate step, so the audit log shows Daftar approving it under the
+                    # user's setting, never "you approved".
+                    conn.execute(
+                        """update public.actions set status = 'approved', approved_at = now()
+                           where id = %s""",
+                        [row["id"]],
+                    )
         conn.execute(
             """insert into public.agent_runs
                  (user_id, agent, model, tokens_in, tokens_out, cost_aed, latency_ms, outcome,
