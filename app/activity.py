@@ -113,6 +113,18 @@ def from_audit(row: dict, docs: dict, actions: dict, people: dict | None = None)
             return Event(at, who, "edited", f"You edited{step}")
         return None
 
+    if table == "trip_plans":
+        to = details.get("status_to")
+        if action == "insert":
+            return Event(at, "daftar", "proposed", "Daftar drafted a trip plan for your approval")
+        if to == "approved":
+            return Event(at, who, "approved", "You approved a trip plan")
+        if "revision" in changed:
+            return Event(at, who, "edited", "You asked for changes to a trip plan")
+        if action == "delete":
+            return Event(at, who, "removed_document", "A trip plan was removed")
+        return None
+
     if table == "people" and action == "insert" and who == "you":
         person = (people or {}).get(target_id)
         if person is None or person.get("relation") == "self":
