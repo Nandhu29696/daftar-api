@@ -32,6 +32,9 @@ log = logging.getLogger("daftar.tracing")
 # JSON keys whose values identify a person or a document. Matched case-insensitively.
 SENSITIVE_KEYS = {
     "name",
+    "person",
+    "tenant_name",
+    "landlord_name",
     "name_en",
     "name_ar",
     "member_name",
@@ -60,6 +63,52 @@ def _mask_text(text: str) -> str:
         return m.group(0) if _DATE_LIKE.match(found) else "[number]"
 
     return _LONG_NUMBER.sub(number, text)
+
+
+_NAME_KEYS = {"name", "person", "name_en", "member_name", "tenant_name", "landlord_name", "sponsor"}
+_SAMPLE_MARK = re.compile(r"\((sample)\)|-\s*sample\b", re.IGNORECASE)
+
+
+def names_in(value: Any, found: set[str] | None = None) -> set[str]:
+    """Every word of every name held under a name key, anywhere in `value` (JSON inside
+    strings too). Used to mask those names where they reappear in free text, such as a
+    model's answer ("Aisha's Emirates ID expires...")."""
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k.lower() in _NAME_KEYS and isinstance(v, str):
+                for part in re.findall(r"[^\W\d_]{3,}", _SAMPLE_MARK.sub(" ", v)):
+                    if part.lower() != "sample":
+                        found.add(part)
+            else:
+                names_in(v, found)
+    elif isinstance(value, list):
+        for v in value:
+            names_in(v, found)
+    elif isinstance(value, str):
+        start, end = value.find("{"), value.rfind("}")
+        if 0 <= start < end:
+            try:
+                names_in(json.loads(value[start : end + 1]), found)
+            except ValueError:
+                pass
+    return found
+
+
+def mask_names(value: Any, names: set[str]) -> Any:
+    """`value` with each of `names` replaced by [name] in every string."""
+    if not names:
+        return value
+    pattern = re.compile(
+        r"\b(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")\b"
+    )
+    if isinstance(value, dict):
+        return {k: mask_names(v, names) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_names(v, names) for v in value]
+    if isinstance(value, str):
+        return pattern.sub("[name]", value)
+    return value
 
 
 def redact(value: Any) -> Any:
@@ -125,20 +174,26 @@ class Tracer:
         if not self.enabled:
             return None
         trace_id = uuid.uuid4().hex  # OTLP: 32 hex characters
+        # Names seen anywhere in the call are masked everywhere, the answer included.
+        names = names_in(messages) | names_in(output)
         meta = {"provider": provider, "cost_aed": cost_aed, "attempts": attempts or []}
         attrs = {
             "langfuse.trace.name": task,
             "langfuse.trace.tags": json.dumps(["daftar", settings.env]),
             "langfuse.observation.type": "generation",
             "langfuse.observation.level": "ERROR" if error else "DEFAULT",
-            "langfuse.observation.input": json.dumps(redact(messages), ensure_ascii=False),
+            "langfuse.observation.input": json.dumps(
+                mask_names(redact(messages), names), ensure_ascii=False
+            ),
             "langfuse.observation.metadata": json.dumps(meta, ensure_ascii=False),
             "gen_ai.request.model": model,
             "gen_ai.usage.input_tokens": tokens_in,
             "gen_ai.usage.output_tokens": tokens_out,
         }
         if output is not None:
-            attrs["langfuse.observation.output"] = json.dumps(redact(output), ensure_ascii=False)
+            attrs["langfuse.observation.output"] = json.dumps(
+                mask_names(redact(output), names), ensure_ascii=False
+            )
         if error:
             attrs["langfuse.observation.status_message"] = error
         span = {
