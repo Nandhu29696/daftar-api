@@ -1,6 +1,7 @@
 import os
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Which settings file to read: DAFTAR_ENV=local (default) -> .env, DAFTAR_ENV=uat -> .env.uat.
@@ -23,6 +24,19 @@ class Settings(BaseSettings):
     # Supabase Auth. With a JWT secret set, tokens are checked as HS256 (local and tests).
     # Without one, the project's public keys are fetched from its JWKS endpoint.
     supabase_url: str = "http://127.0.0.1:54321"
+
+    @field_validator("supabase_url")
+    @classmethod
+    def _project_url(cls, v: str) -> str:
+        """The project's base address. People often paste the REST URL (…/rest/v1/) from the
+        dashboard; then the sign-in keys are looked up in the wrong place and every request is
+        refused (UAT, 28 Nov). Strip it back to the base."""
+        v = v.strip().rstrip("/")
+        for suffix in ("/rest/v1", "/auth/v1"):
+            if v.endswith(suffix):
+                v = v[: -len(suffix)]
+        return v
+
     supabase_jwt_secret: str = ""
     jwt_audience: str = "authenticated"
 
