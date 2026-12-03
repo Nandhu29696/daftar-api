@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -65,4 +66,5 @@ for router in (
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "env": settings.env}
+    """`version` is the git commit deploy.sh built from, so a deploy can be checked from outside."""
+    return {"status": "ok", "env": settings.env, "version": os.environ.get("BUILD_SHA", "unknown")}

@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     environment:
       DAFTAR_ENV: ${DAFTAR_ENV:-uat}
+      BUILD_SHA: ${BUILD_SHA:-unknown}  # shown by /health
     volumes:
       # The settings file (keys, database URL) stays on the server, outside the image.
       - ./secrets/api.env:/srv/.env.${DAFTAR_ENV:-uat}:ro  # secrets/ is chmod 700 on the host
@@ -27,6 +28,7 @@ services:
     command: ["python", "-m", "app.agents.watcher", "--daily", "06:00"]
     environment:
       DAFTAR_ENV: ${DAFTAR_ENV:-uat}
+      BUILD_SHA: ${BUILD_SHA:-unknown}  # shown by /health
     volumes:
       - ./secrets/api.env:/srv/.env.${DAFTAR_ENV:-uat}:ro
       - ./secrets/firebase-service-account.json:/srv/secrets/firebase-service-account.json:ro
